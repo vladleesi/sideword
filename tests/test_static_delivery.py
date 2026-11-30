@@ -19,7 +19,7 @@ def client():
 
 @pytest.mark.parametrize("path", [
     "/static/client.js?v=28", "/static/client.css?v=15",
-    "/static/client-protocol.js?v=4", "/static/client.js",
+    "/static/vendor/hpke.js?v=1", "/static/client-protocol.js?v=11", "/static/client.js",
     "/static/fonts/IBMPlexSans-Regular.woff2",
 ])
 def test_public_assets_are_cacheable_and_buffered(client, path):
@@ -85,7 +85,7 @@ def test_head_and_range_keep_file_semantics(client):
 
 @pytest.mark.parametrize("path", [
     "/client", "/client?invite=test-only-placeholder", "/health",
-    "/api/v1/me", "/admin/login", "/l/test-only-placeholder",
+    "/api/v1/me", "/admin/login", "/l",
     "/static/missing.js", "/static/", "/static/%2e%2e/main.py",
 ])
 def test_private_responses_and_errors_never_use_public_asset_policy(client, path):
@@ -94,7 +94,7 @@ def test_private_responses_and_errors_never_use_public_asset_policy(client, path
     assert response.headers["referrer-policy"] == "no-referrer"
     assert "x-accel-buffering" not in response.headers
     assert "content-encoding" not in response.headers
-    if path.startswith(("/client", "/l/")):
+    if path.startswith(("/client", "/l")):
         policy = response.headers["content-security-policy"]
         assert "default-src 'none'" in policy and "frame-ancestors 'none'" in policy
         assert "require-trusted-types-for 'script'; trusted-types 'none'" in policy

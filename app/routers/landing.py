@@ -1,6 +1,6 @@
 """Landing pages.
 
-Route ``/l/{token}`` explains an invite link and links to the bundled web messenger.
+Invite secrets arrive in a POST body after the browser reads its URL fragment.
 """
 
 from __future__ import annotations
@@ -8,12 +8,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
 from ..db import get_session
+from ..invite_security import require_secure_transport
 from ..models import Chat, Link, LinkType
 from ..templates import templates
 from .client import CLIENT_HEADERS
@@ -32,13 +34,23 @@ async def index(request: Request) -> HTMLResponse:
     )
 
 
-@router.get("/l/{token}", response_class=HTMLResponse)
-async def landing(
-    token: str,
-    request: Request,
-    session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
-    result = await session.execute(select(Link).where(Link.token == token))
+@router.get("/l", response_class=HTMLResponse)
+async def landing(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(request, "landing.html", {}, headers=CLIENT_HEADERS)
+
+
+class InviteLookup(BaseModel):
+    token: SecretStr = Field(min_length=1, max_length=128)
+
+
+@router.post("/api/v1/links/status")
+async def invite_status(
+    payload: InviteLookup, request: Request, session: AsyncSession = Depends(get_session),
+):
+    require_secure_transport(request, "Invite status requires HTTPS (or local loopback).")
+    result = await session.execute(
+        select(Link).where(Link.token == payload.token.get_secret_value())
+    )
     link = result.scalar_one_or_none()
 
     status = "unknown"
@@ -64,24 +76,7 @@ async def landing(
             status = "used"
         else:
             status = "active"
-        details = {
-            "type": link.link_type.value,
-            "is_personal": link.link_type is LinkType.personal,
-            "uses_count": link.uses_count,
-            "max_uses": link.max_uses,
-            "expires_at": link.expires_at,
-            "password_required": link.password_hash is not None,
-        }
+        details = {"personal": link.link_type is LinkType.personal,
+                   "password_required": link.password_hash is not None}
 
-    return templates.TemplateResponse(
-        request,
-        "landing.html",
-        {
-            "token": token,
-            "status": status,
-            "details": details,
-            "public_url": _settings.public_url,
-        },
-        # The URL carries an invite credential: same locked-down policy as the client.
-        headers=CLIENT_HEADERS,
-    )
+    return JSONResponse({"status": status, **details}, headers=CLIENT_HEADERS)

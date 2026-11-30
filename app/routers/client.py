@@ -28,13 +28,12 @@ CLIENT_HEADERS = {
 
 
 @router.get("/client", response_class=HTMLResponse)
-async def test_client(request: Request, invite: str = "") -> HTMLResponse:
+async def test_client(request: Request) -> HTMLResponse:
     """Serve the dependency-free web messenger with a locked-down policy."""
 
-    safe_invite = invite if len(invite) <= 128 else ""
     return templates.TemplateResponse(
         request,
         "client.html",
-        {"invite_token": safe_invite},
+        {},
         headers=CLIENT_HEADERS,
     )

@@ -2,8 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const { webcrypto, createPrivateKey, createPublicKey, diffieHellman, hkdfSync,
-  createCipheriv, createDecipheriv, createECDH } = require('node:crypto');
+const { webcrypto, createPrivateKey, createCipheriv, createECDH } = require('node:crypto');
 
 function client(crypto = webcrypto) {
   const element = { addEventListener() {} };
@@ -12,7 +11,7 @@ function client(crypto = webcrypto) {
     document: { querySelector: () => element, addEventListener() {} },
     window: { addEventListener() {} },
   });
-  vm.runInContext(fs.readFileSync('app/static/client-protocol.js', 'utf8'), context);
+  require('./load_protocol.cjs')(context);
   vm.runInContext(fs.readFileSync('app/static/client.js', 'utf8')
     .replace(/start\(\)\.catch[^\n]+/, ''), context);
   // Storage behavior has separate tests; exercise actual encryption here.
@@ -20,14 +19,7 @@ function client(crypto = webcrypto) {
   return { context, run: code => vm.runInContext(code, context) };
 }
 
-// Synthetic fixed P-256 keys only. Independent OpenSSL operations catch
-// wire drift in both directions; production keys use the platform CSPRNG.
-function importPoint(raw) {
-  const point = Buffer.from(raw, 'base64');
-  return createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256',
-    x: point.subarray(1, 33).toString('base64url'),
-    y: point.subarray(33).toString('base64url') } });
-}
+// Synthetic fixed P-256 identities for the independent HPKE vectors.
 function pair(byte) {
   const key = createECDH('prime256v1');
   const scalar = Buffer.alloc(32, byte);
@@ -36,27 +28,16 @@ function pair(byte) {
   const privateKey = createPrivateKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256',
     x: point.subarray(1, 33).toString('base64url'),
     y: point.subarray(33).toString('base64url'), d: scalar.toString('base64url') } });
-  return { privateKey, publicKey: createPublicKey(privateKey),
-    der: privateKey.export({ format: 'der', type: 'pkcs8' }), raw: point.toString('base64') };
+  return { der: privateKey.export({ format: 'der', type: 'pkcs8' }), raw: point.toString('base64') };
 }
-const alice = pair(1), bob = pair(2), ephemeral = pair(3);
-const info = Buffer.from('sideword-web-p256-v1|7|fixture-message|alice|bob');
-const salt = Buffer.alloc(16, 4), iv = Buffer.alloc(12, 5);
+const alice = pair(1), bob = pair(2);
+const iv = Buffer.alloc(12, 5); // Local history fixture only.
 const text = 'P-256 message: hello 🌍';
-function key(sender, recipient, epk, saltValue, context) {
-  const secrets = Buffer.concat([
-    diffieHellman({ privateKey: sender.privateKey, publicKey: recipient.publicKey }),
-    diffieHellman({ privateKey: epk.privateKey, publicKey: recipient.publicKey }),
-  ]);
-  return hkdfSync('sha256', secrets, saltValue, context, 32);
+// PyCryptodome RFC 9180 Auth-mode ciphertexts for the fixed test identities above.
+function fixture() {
+  return {"v": 2, "enc": "BLv8UNaW4hVlPFrj7400kQMWSkw/F+T6LceZXfBryqpo3byqS+LwzH2x7HPgrV0qTYkJoAs/uJYHgHHBQnHFCnQ=", "ct": "IZrR0+CqZbj2rQNVSy4ET5FRktikl+Hq7AEh7bOu4oONtnutFYb6wwY="};
 }
-function fixture(plaintext = text) {
-  const cipher = createCipheriv('aes-256-gcm', key(alice, bob, ephemeral, salt, info), iv);
-  cipher.setAAD(info);
-  const ct = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final(), cipher.getAuthTag()]);
-  return { v: 1, alg: 'P256-2DH-HKDF-SHA256-AES256GCM', epk: ephemeral.raw,
-    salt: salt.toString('base64'), iv: iv.toString('base64'), ct: ct.toString('base64') };
-}
+const invalidUtf8 = {"v": 2, "enc": "BG9ZBauaifenbWyDlmfYgo3cXLUILoPGSWJ2oV2KXz0l/jVjeTKPlFLpYHg5SlssQCR/jX0RxSp7yzMe0ObDGOU=", "ct": "jwKUkZj6UFxxSdshHaqsRWs="};
 function message(envelope = fixture()) {
   return { chat_id: 7, client_message_id: 'fixture-message', sender_public_id: 'alice',
     ciphertext: Buffer.from(JSON.stringify(envelope)).toString('base64') };
@@ -74,7 +55,7 @@ test('P-256 decrypts an independent envelope and rejects context/header/body tam
   const app = await receiver();
   app.context.message = message();
   assert.equal(await app.run('decryptMessage(message)'), text);
-  for (const field of ['ct', 'salt', 'iv', 'epk']) {
+  for (const field of ['ct', 'enc']) {
     const envelope = fixture();
     const data = Buffer.from(envelope[field], 'base64'); data[0] ^= 1;
     envelope[field] = data.toString('base64');
@@ -86,13 +67,24 @@ test('P-256 decrypts an independent envelope and rejects context/header/body tam
     app.context.message = { ...message(), ...change };
     await assert.rejects(app.run('decryptMessage(message)'));
   }
-  app.context.message = message({ ...fixture(), v: 2 });
+  app.context.message = message({ ...fixture(), v: 1 });
   await assert.rejects(app.run('decryptMessage(message)'), /Unsupported/);
-  app.context.message = message({ ...fixture(), alg: 'X25519-2DH-HKDF-SHA256-AES256GCM' });
+  app.context.message = message({ ...fixture(), v: 1, alg: 'P256-2DH-HKDF-SHA256-AES256GCM' });
   await assert.rejects(app.run('decryptMessage(message)'), /Unsupported/);
   app.context.message = message();
   app.run('identity.publicId = "other-recipient";');
   await assert.rejects(app.run('decryptMessage(message)'));
+});
+
+test('rejects an independent Base-mode ciphertext and a valid but different Auth sender key', async () => {
+  const app = await receiver();
+  app.context.message = message({ v: 2,
+    enc: "BLnxMTTOSg+s+vXeNlf+X/m4Z3An5WhKEJ+YqxXUQybag+KdvrP4503E4HJpUZyX2Ff7PmBjYg0ceS3fpC1r/PI=",
+    ct: "88FENQZB5YCf9fB8YJVcCO3xz5PKxj8PFKKVur64OPWY" });
+  await assert.rejects(app.run('decryptMessage(message)'), /authenticated or decrypted/);
+  app.context.message = message();
+  app.context.sender.public_key = pair(3).raw;
+  await assert.rejects(app.run('decryptMessage(message)'), /authenticated or decrypted/);
 });
 
 test('invalid curves, malformed points, and invalid envelope lengths fail closed', async () => {
@@ -106,8 +98,20 @@ test('invalid curves, malformed points, and invalid envelope lengths fail closed
     await assert.rejects(app.run('SidewordProtocol.decryptMessage(identity, message, sender)'));
   }
   app.context.sender = { public_id: 'alice', public_key: alice.raw };
-  for (const [field, length] of [['salt', 0], ['salt', 15], ['iv', 16], ['ct', 15]]) {
+  for (const [field, length] of [['enc', 0], ['enc', 64], ['ct', 15]]) {
     app.context.message = message({ ...fixture(), [field]: Buffer.alloc(length).toString('base64') });
+    await assert.rejects(app.run('SidewordProtocol.decryptMessage(identity, message, sender)'), /Invalid ciphertext/);
+  }
+});
+
+test('malformed headers and oversized ciphertext fail before key agreement', async () => {
+  const app = await receiver();
+  const original = fixture();
+  for (const modifications of [{ extra: 'ignored' }, { enc: null }, { iv: [] }, { salt: {} },
+    { ct: Buffer.alloc(1400000 + 17).toString('base64') }]) {
+    app.context.message = message({ ...original, ...modifications });
+    // Invalid roster key makes the rejection stage observable without mocking Web Crypto.
+    app.context.sender = { public_id: 'alice', public_key: 'invalid' };
     await assert.rejects(app.run('SidewordProtocol.decryptMessage(identity, message, sender)'), /Invalid ciphertext/);
   }
 });
@@ -134,7 +138,7 @@ test('ephemeral P-256 private keys are generated non-exportable', async () => {
   }
 });
 
-test('P-256 envelopes match independent OpenSSL decryption; private keys stay non-exportable', async () => {
+test('each send creates a fresh HPKE encapsulation and non-exportable private keys', async () => {
   const app = client();
   app.context.peer = { public_id: 'bob', public_key: bob.raw };
   await app.run('generateIdentity().then(value => { identity = value; identity.publicId = "alice"; })');
@@ -147,17 +151,10 @@ test('P-256 envelopes match independent OpenSSL decryption; private keys stay no
   await assert.rejects(webcrypto.subtle.exportKey('pkcs8', own.privateKey));
   const wire = await app.run('encryptForRecipient("hello", 7, "fixture-message", peer)');
   const env = JSON.parse(Buffer.from(wire, 'base64'));
-  assert.equal(env.v, 1);
-  assert.equal(env.alg, 'P256-2DH-HKDF-SHA256-AES256GCM');
-  assert.equal(Buffer.from(env.epk, 'base64').length, 65);
-  const secrets = Buffer.concat([own.publicKey, env.epk].map(raw => diffieHellman({
-    privateKey: bob.privateKey, publicKey: importPoint(raw),
-  })));
-  const aes = hkdfSync('sha256', secrets, Buffer.from(env.salt, 'base64'), info, 32);
-  const decipher = createDecipheriv('aes-256-gcm', aes, Buffer.from(env.iv, 'base64'));
-  decipher.setAAD(info);
-  const ct = Buffer.from(env.ct, 'base64'); decipher.setAuthTag(ct.subarray(-16));
-  assert.equal(Buffer.concat([decipher.update(ct.subarray(0, -16)), decipher.final()]).toString(), 'hello');
+  assert.equal(env.v, 2);
+  assert.equal(Buffer.from(env.enc, 'base64').length, 65);
+  const retryIndependent = await app.run('encryptForRecipient("hello", 7, "fixture-message", peer)');
+  assert.notEqual(JSON.parse(Buffer.from(retryIndependent, 'base64')).enc, env.enc);
 });
 
 test('group fanout survives identity reload, recipient isolation, and out-of-order delivery', async () => {
@@ -262,6 +259,6 @@ test('an aborted history transaction rejects persistence instead of leaving deli
 
 test('authenticated non-UTF-8 plaintext fails with a retry-throttled protocol error', async () => {
   const app = await receiver();
-  app.context.message = message(fixture(Buffer.from([0xff])));
+  app.context.message = message(invalidUtf8);
   await assert.rejects(app.run('decryptMessage(message)'), /Invalid or unsupported message payload/);
 });

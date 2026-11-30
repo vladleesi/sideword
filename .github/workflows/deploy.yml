@@ -32,7 +32,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.15.2"
       - name: Verify the checked commit is still current
         id: current
         shell: bash

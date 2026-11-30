@@ -17,7 +17,7 @@ def join_named(client, token, name, *, person=None, resume=None, credential=None
                authenticated=True):
     response = client.post("/api/v1/links/activate", json={
         "token": token,
-        "public_key": person["user"]["public_key"] if person else (
+        "hpke_public_key": person["user"]["public_key"] if person else (
             base64.b64encode(public_key()).decode()),
         "display_name": name,
         "resume_credential": resume or secrets.token_urlsafe(32),
@@ -99,7 +99,7 @@ def test_configuration_round_trip_preserves_room_names_for_the_same_identity(cli
     _, second_token = make_link()
     join_named(client, second_token, "Second room", person=first)
     exported = client.get("/admin/api/export").json()
-    assert exported["version"] == 2
+    assert exported["version"] == 3
     selected_links = [copy.deepcopy(next(link for link in exported["links"]
                                         if link["token"] == token))
                       for token in (first_token, second_token)]
@@ -107,7 +107,7 @@ def test_configuration_round_trip_preserves_room_names_for_the_same_identity(cli
     for index, link in enumerate(selected_links):
         link["chat_index"] = index
         link["token"] = secrets.token_urlsafe(32)
-    bundle = {"version": 2, "users": [user for user in exported["users"]
+    bundle = {"version": 3, "users": [user for user in exported["users"]
                                      if user["public_id"] == first["user"]["public_id"]],
               "chats": selected_chats, "links": selected_links}
     response = client.post("/admin/api/import", files={
@@ -142,11 +142,12 @@ def test_invalid_import_names_are_rejected_before_replace_changes_existing_data(
     assert room_name(profile.json()["chats"][0], first["user"]["public_id"]) == "Retained name"
 
 
-def test_old_bundle_format_is_rejected_before_replace_changes_existing_data(client):
+@pytest.mark.parametrize("old_version", [1, 2])
+def test_old_bundle_format_is_rejected_before_replace_changes_existing_data(client, old_version):
     _, token = make_link()
     first = join_named(client, token, "Retained name")
     bundle = client.get("/admin/api/export").json()
-    bundle["version"] = 1
+    bundle["version"] = old_version
     before = client.get("/admin/api/stats").json()
     response = client.post("/admin/api/import?replace=true", files={
         "bundle": ("unsupported.json", json.dumps(bundle), "application/json"),

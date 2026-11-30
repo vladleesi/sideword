@@ -289,7 +289,7 @@ def package_image(directory, sha, retain=True):
                 "assert importlib.util.find_spec('scripts.create_admin') is not None, "
                 "'Admin recovery command missing'; "
                 "import fastapi, uvicorn, sqlalchemy, aiosqlite, pydantic, pydantic_settings, "
-                "python_multipart, jinja2, itsdangerous, bcrypt, cryptography, jwt, dotenv",
+                "python_multipart, jinja2, bcrypt, cryptography, jwt, dotenv",
             ]
         )
     validate_metadata(argparse.Namespace(sha=sha, image_id=image_id, version=version))
@@ -791,7 +791,7 @@ def managed_backups(directory, *, added=None, cleanup=False):
         private_file(ledger)
         entries = json.loads(ledger.read_text())
     for name, family in entries.items():
-        if not re.fullmatch(r"pre-deploy-[0-9]{8}T[0-9]{12}Z\.sqlite3", name):
+        if not re.fullmatch(r"pre-deploy-[0-9]{8}T[0-9]{12}Z\.sqlite3(?:\.cms)?", name):
             raise DeploymentError("Unsafe managed backup inventory.")
         if (not isinstance(family, dict) or "" not in family
             or not set(family) <= set(SQLITE_SUFFIXES)):
@@ -893,32 +893,40 @@ def verify_database_schema(database, expected):
                     )
 
 
-def backup_database(source, destination):
-    """Copy live configuration/metadata, never queue rows or database free pages."""
-    source = source.resolve()
-    # Exclusive creation prevents overwriting a backup or following an existing symlink.
-    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    os.close(descriptor)
-    try:
-        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as original:
-            original.execute("PRAGMA temp_store=MEMORY")
-            original.execute("BEGIN")  # One consistent read snapshot, including during writes.
-            with closing(sqlite3.connect(destination)) as backup:
-                backup.execute("PRAGMA journal_mode=TRUNCATE")
-                backup.execute("PRAGMA secure_delete=ON")
-                backup.execute("PRAGMA temp_store=MEMORY")
-                # Stream logical rows. Never write queued ciphertext into the destination,
-                # even temporarily; a page-level backup would also copy deleted remnants.
-                for statement in original.iterdump():
-                    if statement.startswith('INSERT INTO "pending_messages"'):
-                        continue
+def encrypt_archive(data, destination, recipient):
+    """Write an authenticated CMS envelope; publish the completed file exclusively."""
+    if not recipient.is_file():
+        raise DeploymentError("A trusted offline recovery recipient certificate is required.")
+    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as sealed:
+        temporary = Path(sealed.name)
+        try:
+            subprocess.run(
+                ["openssl", "cms", "-encrypt", "-binary", "-outform", "DER", "-aes-256-gcm",
+                 "-recip", str(recipient), "-keyopt", "rsa_padding_mode:oaep",
+                 "-keyopt", "rsa_oaep_md:sha256", "-keyopt", "rsa_mgf1_md:sha256"],
+                input=data, stdout=sealed, stderr=subprocess.DEVNULL, check=True,
+            )
+            sealed.flush()
+            os.fsync(sealed.fileno())
+            sealed.close()
+            os.link(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def backup_database(source, destination, recipient):
+    """Build a logical SQLite image in memory and encrypt it before writing to disk."""
+    with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as original:
+        original.execute("PRAGMA temp_store=MEMORY")
+        original.execute("BEGIN")
+        with closing(sqlite3.connect(":memory:")) as backup:
+            backup.execute("PRAGMA temp_store=MEMORY")
+            for statement in original.iterdump():
+                if not statement.startswith('INSERT INTO "pending_messages"'):
                     backup.execute(statement)
-                if backup.execute("PRAGMA quick_check").fetchone() != ("ok",):
-                    raise DeploymentError("Backup validation failed.")
-    except BaseException:
-        destination.unlink(missing_ok=True)
-        Path(str(destination) + "-journal").unlink(missing_ok=True)
-        raise
+            if backup.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                raise DeploymentError("Backup validation failed.")
+            encrypt_archive(backup.serialize(), destination, recipient)
 
 
 def health_matches(version):
@@ -1027,7 +1035,7 @@ def deploy_host(args):
             raise DeploymentError("The deployment backup directory must be private.")
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         rollback_tag = f"sideword-rollback:{stamp.lower()}"
-        backup = backup_dir / f"pre-deploy-{stamp}.sqlite3"
+        backup = backup_dir / f"pre-deploy-{stamp}.sqlite3.cms"
         pull_image(args)
         image = json.loads(run(["docker", "image", "inspect", args.image_ref]))[0]
         # Classic Docker uses the config digest as id; containerd uses the manifest digest.
@@ -1151,10 +1159,13 @@ def deploy_host(args):
             replacement.finish()
             print("Checked backend deployment verified.")
             return
+        recipient = args.compose.parent / "backup-recipient.pem"
+        if not recipient.is_file():
+            raise DeploymentError("A trusted offline recovery recipient certificate is required.")
         try:
             run([*compose, "stop", "--timeout", "30", "sideword"])
             with stage("backup"):
-                backup_database(database, backup)
+                backup_database(database, backup, recipient)
                 managed_backups(backup_dir, added=backup)
             run(["docker", "image", "tag", host_image_id, image_tag])
         except Exception:
@@ -1179,6 +1190,7 @@ def main():
     backup = commands.add_parser("backup", help="Back up metadata without queued content")
     backup.add_argument("--source", type=Path, required=True)
     backup.add_argument("--destination", type=Path, required=True)
+    backup.add_argument("--recipient", type=Path, required=True)
     ci = commands.add_parser("ci")
     ci.add_argument("--sha", required=True)
     for name in ["package", "publish", "artifact"]:
@@ -1203,7 +1215,7 @@ def main():
     try:
         {
             "validate": validate_config,
-            "backup": lambda: backup_database(args.source, args.destination),
+            "backup": lambda: backup_database(args.source, args.destination, args.recipient),
             "artifact": lambda: artifact_args(args.directory, args.sha),
             "package": lambda: package_image(args.directory, args.sha, args.retain == "true"),
             "publish": lambda: publish_image(args),

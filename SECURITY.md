@@ -4,14 +4,13 @@ Security fixes target the latest `main` code; Sideword is pre-1.0.
 
 ## Report a vulnerability
 
-Private vulnerability reporting is currently disabled for this repository. Request a
-private contact channel without disclosing details; keep findings out of public issues
-and pull requests. Include affected versions, reproduction and impact in the private
-report. If reporting is enabled later, use GitHub **Security → Report a vulnerability**.
-Initial acknowledgement is expected within seven days; resolution depends on severity.
+Use GitHub **Security → Report a vulnerability** when available. Otherwise request
+a private contact channel without sharing details publicly. Include the affected
+version, reproduction steps and impact in your private report. Expect an initial
+acknowledgement within seven days.
 
 ## Security limits
 
-V1 has no recipient forward secrecy or post-compromise recovery; first-use pins cannot
-authenticate initial keys or malicious served code.
-Read the [security review](docs/SECURITY_REVIEW.md) and [protocol](docs/PROTOCOL.md).
+Sideword’s current HPKE envelope provides no recipient forward secrecy or
+post-compromise recovery. Verify first-contact fingerprints separately. See the
+[versioned security review](docs/SECURITY_REVIEW.md) for evidence and remaining risks.

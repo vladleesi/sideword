@@ -19,7 +19,7 @@ def test_public_listener_blocks_private_http_routes(path):
 
 
 @pytest.mark.parametrize(
-    "path", ["/client", "/health", "/api/v1/me", "/l/test", "/static/client.js"]
+    "path", ["/client", "/health", "/api/v1/me", "/l", "/static/client.js"]
 )
 def test_public_listener_forwards_client_routes(path):
     response = TestClient(PublicListener(origin)).get(path)

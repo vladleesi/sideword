@@ -12,7 +12,7 @@ function client(persistHistory = false) {
     window: { addEventListener() {}, setTimeout() { return 1; }, clearTimeout() {} },
   });
   const source = fs.readFileSync('app/static/client.js', 'utf8');
-  vm.runInContext(fs.readFileSync('app/static/client-protocol.js', 'utf8'), context);
+  require('./load_protocol.cjs')(context);
   vm.runInContext(source.replace(/start\(\)\.catch[^\n]+/, ''), context);
   vm.runInContext(`
     messageProfileReady = true;
@@ -26,6 +26,7 @@ function client(persistHistory = false) {
 function renderingClient(persistHistory = false) {
   const run = client(persistHistory);
   run(`
+    document.visibilityState = "visible";
     class TestNode {
       constructor() { this.dataset = {}; this.children = []; this.scrollTop = 0; this.clientHeight = 100; }
       addEventListener() {}

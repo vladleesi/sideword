@@ -26,11 +26,11 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.15.2"
           cache: pip
       - uses: actions/setup-node@v7.1.0
         with:
-          node-version: "22"
+          node-version: "26"
       - run: python -m pip install --upgrade 'pip>=26.2.2,<27'
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m pip check
@@ -46,6 +46,13 @@ jobs:
           if-no-files-found: error
       - run: python -m ruff check .
       - run: python -m compileall -q app scripts tests
+      - name: Verify browser HPKE dependencies and shipped bundle
+        working-directory: scripts/hpke
+        run: |
+          npm ci --ignore-scripts --no-audit
+          npm audit --audit-level=low
+          npm run build
+          git diff --exit-code -- ../../app/static/vendor/hpke.js
       - run: node --check app/static/client.js
       - run: node --check app/static/appearance.js
       - run: node --check app/static/client-protocol.js
@@ -57,7 +64,7 @@ jobs:
       - run: node --check app/static/link-form.js
       - run: node --check docs/theme.js
       - run: node --test tests/client_retry.test.cjs tests/client_connection.test.cjs tests/client_delivery.test.cjs tests/client_message_status.test.cjs tests/client_crypto.test.cjs tests/client_attachments.test.cjs tests/client_identity.test.cjs tests/client_ui.test.cjs tests/client_theme.test.cjs tests/admin_links.test.cjs tests/invite_vault.test.cjs
-      - run: node --test tests/site_theme.test.cjs
+      - run: node --test tests/site_theme.test.cjs tests/invite_landing.test.cjs
       - run: node --test tests/client_media.test.cjs tests/client_media_integration.test.cjs tests/client_transfers.test.cjs tests/client_links.test.cjs tests/client_emoji.test.cjs tests/client_reactions.test.cjs tests/client_replies.test.cjs
       - run: python -m pytest
 
@@ -68,7 +75,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.15.2"
       - name: Build and verify the candidate image
         id: image
         env:
@@ -84,8 +91,8 @@ jobs:
       # update TRIVY_VERSION, TRIVY_SHA256 and the action's version together.
       - name: Install the pinned Trivy release
         env:
-          TRIVY_VERSION: "0.76.1"
-          TRIVY_SHA256: c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0
+          TRIVY_VERSION: "0.76.2"
+          TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
         run: |
           archive="$RUNNER_TEMP/trivy.tar.gz"
           curl -fsSL --retry 3 -o "$archive" \
@@ -103,7 +110,7 @@ jobs:
           TRIVY_IGNOREFILE: /dev/null
           TRIVY_IGNORE_UNFIXED: "false"
         with:
-          version: v0.76.1
+          version: v0.76.2
           skip-setup-trivy: "true"
           scan-type: image
           image-ref: ${{ steps.image.outputs.image_id }}

@@ -4,13 +4,12 @@ import asyncio
 import base64
 import json
 import secrets
+import subprocess
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from Cryptodome.Protocol import HPKE
+from Cryptodome.PublicKey import ECC
 from csrf_client import TestClient
 from sqlalchemy import delete, select
 from test_exact_delivery import headers, poll, reference
@@ -33,9 +32,12 @@ def b64(value):
 
 
 def raw_key(key):
-    return key.public_key().public_bytes(
-        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint,
-    )
+    return key.public_key().export_key(format="SEC1")
+
+
+def hpke_info(chat_id, message_id, sender_id, recipient_id):
+    return json.dumps(["sideword-hpke-v2", chat_id, message_id, sender_id, recipient_id],
+                      separators=(",", ":"), ensure_ascii=False).encode()
 
 
 @pytest.fixture
@@ -51,11 +53,11 @@ def encrypted_room():
                     await session.commit()
                     return link.token
             token = asyncio.run(create())
-            keys = [ec.generate_private_key(ec.SECP256R1()) for _ in range(size)]
+            keys = [ECC.generate(curve="P-256") for _ in range(size)]
             users = []
             for key in keys:
                 result = client.post("/api/v1/links/activate", json={
-                    "token": token, "public_key": b64(raw_key(key)),
+                    "token": token, "hpke_public_key": b64(raw_key(key)),
                     "session_credential": secrets.token_urlsafe(32),
                 })
                 assert result.status_code == 200
@@ -71,16 +73,11 @@ def encrypted_send(users, keys, size=1048576, message_id="synthetic-file"):
     plaintext = json.dumps(payload, separators=(",", ":")).encode()
     envelopes = []
     for user, key in zip(users[1:], keys[1:], strict=True):
-        ephemeral = ec.generate_private_key(ec.SECP256R1())
-        salt, iv = secrets.token_bytes(16), secrets.token_bytes(12)
-        context = (f"sideword-web-p256-v1|{users[0]['chat']['id']}|{message_id}|"
-                   f"{users[0]['user']['public_id']}|{user['user']['public_id']}").encode()
-        material = (keys[0].exchange(ec.ECDH(), key.public_key())
-                    + ephemeral.exchange(ec.ECDH(), key.public_key()))
-        aes = HKDF(hashes.SHA256(), 32, salt, context).derive(material)
-        envelope = {"v": 1, "alg": "P256-2DH-HKDF-SHA256-AES256GCM", "epk": b64(raw_key(ephemeral)),
-                    "salt": b64(salt), "iv": b64(iv),
-                    "ct": b64(AESGCM(aes).encrypt(iv, plaintext, context))}
+        info = hpke_info(users[0]["chat"]["id"], message_id, users[0]["user"]["public_id"],
+                         user["user"]["public_id"])
+        context = HPKE.new(receiver_key=key.public_key(), sender_key=keys[0],
+                           aead_id=HPKE.AEAD.AES256_GCM, info=info)
+        envelope = {"v": 2, "enc": b64(context.enc), "ct": b64(context.seal(plaintext))}
         envelopes.append({"recipient_public_id": user["user"]["public_id"],
                           "ciphertext": b64(json.dumps(envelope, separators=(",", ":")).encode())})
     return {"client_message_id": message_id, "envelopes": envelopes}, payload
@@ -88,17 +85,25 @@ def encrypted_send(users, keys, size=1048576, message_id="synthetic-file"):
 
 def decrypt(message, sender, recipient, recipient_id):
     env = json.loads(base64.b64decode(message["ciphertext"]))
-    epk = ec.EllipticCurvePublicKey.from_encoded_point(
-        ec.SECP256R1(), base64.b64decode(env["epk"]),
-    )
-    context = (f"sideword-web-p256-v1|{message['chat_id']}|{message['client_message_id']}|"
-               f"{message['sender_public_id']}|{recipient_id}").encode()
-    aes = HKDF(hashes.SHA256(), 32, base64.b64decode(env["salt"]), context).derive(
-        recipient.exchange(ec.ECDH(), sender.public_key()) + recipient.exchange(ec.ECDH(), epk),
-    )
-    return json.loads(AESGCM(aes).decrypt(
-        base64.b64decode(env["iv"]), base64.b64decode(env["ct"]), context,
-    ))
+    assert env["v"] == 2
+    info = hpke_info(message["chat_id"], message["client_message_id"], message["sender_public_id"],
+                     recipient_id)
+    context = HPKE.new(receiver_key=recipient, sender_key=sender.public_key(),
+                       aead_id=HPKE.AEAD.AES256_GCM, info=info, enc=base64.b64decode(env["enc"]))
+    return json.loads(context.unseal(base64.b64decode(env["ct"])))
+
+
+def test_shipped_client_encrypts_for_an_independent_hpke_recipient():
+    recipient = ECC.generate(curve="P-256")
+    result = subprocess.run(["node", "tests/hpke_sender.cjs", b64(raw_key(recipient))],
+                            capture_output=True, check=True, timeout=10)
+    output = json.loads(result.stdout)
+    sender = ECC.import_key(base64.b64decode(output["publicKey"]), curve_name="P-256")
+    message = {"ciphertext": output["ciphertext"], "chat_id": 7,
+               "client_message_id": "cross-library", "sender_public_id": "alice"}
+    assert decrypt(message, sender, recipient, "bob") == {
+        "v": 1, "type": "text", "text": "interoperability 🌍",
+    }
 
 
 @pytest.mark.parametrize("size,members", [(0, 2), (1048576, 2), (1048576, 3)])

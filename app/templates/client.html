@@ -13,11 +13,12 @@
   <link rel="preload" href="/static/fonts/IBMPlexMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/static/appearance.js?v=2"></script>
   <link rel="stylesheet" href="/static/client.css?v=51">
-  <script src="/static/client-protocol.js?v=10" defer></script>
-  <script src="/static/client-media.js?v=9" defer></script>
+  <script src="/static/vendor/hpke.js?v=1" defer></script>
+  <script src="/static/client-protocol.js?v=11" defer></script>
+  <script src="/static/client-media.js?v=10" defer></script>
   <script src="/static/client-links.js?v=2" defer></script>
   <script src="/static/client-emoji.js?v=2" defer></script>
-  <script src="/static/client.js?v=69" defer></script>
+  <script src="/static/client.js?v=73" defer></script>
 </head>
 <body class="messenger">
   <a class="skip-link" href="#workspace">Skip to workspace</a>
@@ -53,7 +54,7 @@
       <p class="muted">A P-256 device identity is generated locally. The private key never leaves this browser. Rooms created before the P-256 update require a new invite.</p>
       <form id="activation-form" class="activation-form">
         <label for="invite-token">Invite token</label>
-        <input id="invite-token" name="invite" value="{{ invite_token }}" maxlength="128"
+        <input id="invite-token" name="invite" value="" maxlength="128"
                autocomplete="off" spellcheck="false" enterkeyhint="go" required>
         <label for="display-name">Name in this chat</label>
         <input id="display-name" name="display_name" maxlength="64"

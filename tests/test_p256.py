@@ -42,7 +42,7 @@ def test_invalid_points_rejected_before_allocating_an_invite_slot(room, value):
     token, count = asyncio.run(create())
     assert not valid_public_key(value)
     response = client.post("/api/v1/links/activate", json={
-        "token": token, "public_key": encoded(value),
+        "token": token, "hpke_public_key": encoded(value),
         "session_credential": secrets.token_urlsafe(32),
     })
     assert response.status_code == 422
@@ -79,7 +79,7 @@ def test_retired_device_cannot_authenticate_renew_or_join_and_new_device_cannot_
                 return await _resolve_user(session, users[0]["token"])
         assert asyncio.run(resolve_socket()) is None
         response = client.post("/api/v1/links/activate", json={
-            "token": token, "public_key": encoded(public_key()),
+            "token": token, "hpke_public_key": encoded(public_key()),
             "session_credential": secrets.token_urlsafe(32),
         })
         assert response.status_code == 409

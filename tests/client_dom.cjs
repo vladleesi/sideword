@@ -129,7 +129,7 @@ function client({ mobile = false, clipboardBlocked = false, viewportAware = fals
     constructor(handler) { visibilityObserver = handler; }
     observe() {} unobserve() {} disconnect() {}
   };
-  vm.runInContext(fs.readFileSync('app/static/client-protocol.js', 'utf8'), context);
+  require('./load_protocol.cjs')(context);
   vm.runInContext(fs.readFileSync('app/static/client-media.js', 'utf8'), context);
   vm.runInContext(fs.readFileSync('app/static/client-links.js', 'utf8'), context);
   vm.runInContext(fs.readFileSync('app/static/client-emoji.js', 'utf8'), context);

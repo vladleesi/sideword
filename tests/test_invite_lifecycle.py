@@ -19,7 +19,7 @@ __all__ = ["client"]
 def join(client, token, user, *, authenticated=True, resume=None, credential=None):
     response = client.post("/api/v1/links/activate", json={
         "token": token,
-        "public_key": user["user"]["public_key"],
+        "hpke_public_key": user["user"]["public_key"],
         "resume_credential": resume or secrets.token_urlsafe(32),
         "session_credential": credential or secrets.token_urlsafe(32),
     }, headers=headers(user) if authenticated else {})
@@ -50,7 +50,7 @@ def test_new_invite_cannot_restore_membership_after_only_session_is_invalid(clie
     send(client, [peer, old], message_id="preserved-queued-ciphertext")
     invalidate(client, link_id, boundary)
     _, new_token = make_link()
-    payload = {"token": new_token, "public_key": old["user"]["public_key"],
+    payload = {"token": new_token, "hpke_public_key": old["user"]["public_key"],
                "session_credential": secrets.token_urlsafe(32)}
     for user in (old, renewable, peer):
         assert client.get("/api/v1/me", headers=headers(user)).status_code == 401
@@ -62,7 +62,7 @@ def test_new_invite_cannot_restore_membership_after_only_session_is_invalid(clie
             assert ws.receive_json()["type"] == "auth_error"
     # Credential-only recovery of the old invite remains unavailable.
     response = client.post("/api/v1/links/activate", json={
-        "token": token, "public_key": old["user"]["public_key"],
+        "token": token, "hpke_public_key": old["user"]["public_key"],
         "resume_credential": resume,
         "session_credential": secrets.token_urlsafe(32),
     })

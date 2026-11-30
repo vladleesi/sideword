@@ -88,8 +88,8 @@ test('worst-case metadata fits complete wire budgets; full-size group fanout is 
   const wire = await app.run(`encryptForRecipient(SidewordProtocol.encodePayload(
     SidewordProtocol.filePayload('\\u0000'.repeat(255), '"'.repeat(127), new Uint8Array(1048576))),
     7, 'fixture', chats[0].participants[1])`);
-  assert.equal(Buffer.from(wire, 'base64').length, 1866845);
-  assert.equal(wire.length, 2489128);
+  assert.equal(Buffer.from(wire, 'base64').length, 1866748);
+  assert.equal(wire.length, 2489000);
   assert.ok(p.attachmentSendBytes(1048576,4) < p.MAX_SEND_BYTES);
   assert.ok(p.attachmentSendBytes(1048576,5) > p.MAX_SEND_BYTES);
 });
@@ -288,7 +288,8 @@ test('file selection makes sending explicit, preserves drafts and restores keybo
   assert.equal(app.nodes.get('#attachment-size').textContent, '1.0 KiB · File attachment');
   assert.equal(app.nodes.get('#message-input').hidden, false);
   assert.equal(app.nodes.get('#send-button').textContent, 'Send file');
-  assert.equal(app.document.activeElement, app.nodes.get('#send-button'));
+  assert.equal(app.document.activeElement, app.nodes.get('#message-input'));
+  assert.equal(app.nodes.get('#message-input').focusOptions.preventScroll, true);
   assert.equal(app.nodes.get('#attachment-button').attributes.get('aria-label'), 'Replace attached file');
   input.files = []; // Cancelling a replacement picker must keep the staged file.
   input.emit('change');
@@ -299,6 +300,35 @@ test('file selection makes sending explicit, preserves drafts and restores keybo
   assert.equal(app.nodes.get('#message-input').value, 'unsent draft');
   assert.equal(app.nodes.get('#send-button').textContent, 'Send');
   assert.equal(app.document.activeElement, app.nodes.get('#message-input'));
+});
+
+test('the attachment composer keeps letter keys native and sends on Enter only with a message', () => {
+  const { app } = protocol();
+  const attachment = app.nodes.get('#attachment-input');
+  const form = app.nodes.get('#message-form');
+  const message = app.nodes.get('#message-input');
+  const send = app.nodes.get('#send-button');
+  let submissions = 0;
+  form.requestSubmit = button => { assert.equal(button, send); submissions++; };
+  message.value = '';
+  app.nodes.get('#attachment-button').focus();
+  attachment.files = [{name: 'notes.txt', type: 'text/plain', size: 1024}];
+  attachment.emit('change');
+  assert.equal(app.document.activeElement, message);
+  assert.equal(send.disabled, false);
+  const press = key => {
+    let prevented = false;
+    app.document.activeElement.emit('keydown', {key, preventDefault() { prevented = true; }});
+    return prevented;
+  };
+  assert.equal(press('w'), false);
+  assert.equal(press('Enter'), true);
+  message.value = '  ';
+  assert.equal(press('Enter'), true);
+  assert.equal(submissions, 0);
+  message.value = 'with a caption';
+  assert.equal(press('Enter'), true);
+  assert.equal(submissions, 1);
 });
 
 test('paste and drop stage exact File objects for review without synchronous reads, uploading or changing the text draft', () => {
@@ -317,6 +347,7 @@ test('paste and drop stage exact File objects for review without synchronous rea
     assert.equal(app.nodes.get('#attachment-preview').hidden, false);
     assert.equal(app.nodes.get('#send-button').textContent, 'Send file');
     assert.equal(app.nodes.get('#message-input').value, 'keep this draft');
+    assert.equal(app.document.activeElement, app.nodes.get('#message-input'));
     assert.equal(app.run('sendingMessage'), false);
     assert.equal(app.run('messagesByChat.get(7)?.length || 0'), 0);
   }

@@ -1,12 +1,8 @@
 # Sideword client API
 
-These HTTP and WebSocket contracts serve the bundled web messenger and compatible
-clients. The application release is separate from the [contract versions](../CONTRIBUTING.md#application-and-contract-versions).
-
-Local `/docs` on admin port 8000 provides complete request/response schemas.
-JSON routes require `Content-Type: application/json` (otherwise 422).
-Authenticated HTTP requests use `Authorization: Bearer <JWT>`. Use HTTPS outside
-loopback; activation enforces this even when the global HTTPS guard is disabled.
+Use HTTPS outside loopback, `Content-Type: application/json` for JSON bodies and
+`Authorization: Bearer <JWT>` for authenticated HTTP requests. Private `/docs`
+on port 8000 has the full OpenAPI schemas.
 
 ## Activate link
 
@@ -15,7 +11,7 @@ loopback; activation enforces this even when the global HTTPS guard is disabled.
 ```json
 {
   "token": "<invite secret>",
-  "public_key": "<base64 uncompressed P-256 point, 65 bytes>",
+  "hpke_public_key": "<base64 uncompressed P-256 point, 65 bytes>",
   "display_name": "Alice",
   "resume_credential": "<43-character base64url credential>",
   "session_credential": "<separate 43-character base64url credential>"
@@ -40,12 +36,25 @@ custom 8–32-character phrases. Five failed guesses per invite/five minutes per
 across restarts; excess returns 429/Retry-After. Share passwords separately and keep
 invite URLs, credentials and request bodies out of logs.
 
+### Bundled browser admission
+
+| Browser request | Purpose |
+| --- | --- |
+| `POST /api/v1/links/status` | Read the token from `/l#invite=<token>` and send `{"token":"<token>"}` in the body. Returns active, used, closed, revoked, expired or unknown. |
+| `POST /api/v1/sessions/browser-device` | Establish a host-only, HttpOnly, SameSite=Strict device cookie. HTTPS uses the Secure `__Host-` prefix. Verified HTTP loopback uses a separate port-named cookie for WebKit. |
+| `POST /api/v1/links/browser-activate` | Use the activation schema with saved random handles. The server binds handles to the cookie and their purpose with HMAC-SHA-256. |
+| `POST /api/v1/sessions/browser-refresh` | Rotate handles using the [refresh contract](#renewable-client-sessions). Keep the access JWT in tab memory. |
+
+The three cookie endpoints require `X-Sideword-Client: web`. Foreign Origins are
+rejected. With missing or opaque Origin, Fetch Metadata must be absent or same-origin.
+Cross-origin preflight receives no CORS grant. Native clients use the bearer endpoints
+and OS-protected credentials.
+
 ## Profile and chats
 
 - `GET /api/v1/me`: identity, all memberships, participant keys, retry/receipt windows,
   session deadlines and `link_previews_available`. Use `chat.participants[].display_name`
-  for room names;
-  top-level `user.display_name` is the initial account label.
+  for room names and `user.display_name` for the initial account label.
 - `GET /api/v1/chats/{chat_id}`: authorized roster and nullable UTC `closed_at`.
   Nonmembers receive 404.
 - Closed chats return 410 for sends, viewing/status and retry uploads; poll/WS/presence
@@ -59,6 +68,7 @@ invite URLs, credentials and request bodies out of logs.
 {"client_message_id":"m-1","envelopes":[{"recipient_public_id":"<peer>","ciphertext":"<base64>"}]}
 ```
 
+The bundled client requires [HPKE envelope v2](PROTOCOL.md#wire-representation). The relay treats ciphertext as opaque.
 Cover every member except the sender exactly once. Persist immutable envelopes
 before upload. Each logical message needs a unique ID and an agreed [protocol](PROTOCOL.md).
 Text and attachment references use the default `channel: "message"`; media bytes use
@@ -196,8 +206,7 @@ or concurrency limit and 502/503 on failure. Treat all fields as untrusted.
 
 `POST /api/v1/sessions/refresh` with
 `{"credential":"<current>","next_credential":"<persisted fresh successor>"}`.
-Requires HTTPS, no bearer. Persist the successor before sending; coordinate tabs around
-one pending proposal and save the returned JWT/successor together. Only digests are stored.
+Requires HTTPS, no bearer. Persist the successor before sending and serialize rotations. Commit the successor after success. The relay stores credential digests.
 The exact pair can retry for 30 seconds while the successor is current; other known-consumed
 reuse revokes the session. Never replace a proposal after losing its response.
 

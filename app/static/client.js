@@ -3,8 +3,8 @@
 // The client restores its selected conversation and initial position itself.
 if (typeof history !== "undefined") history.scrollRestoration = "manual";
 
-// New test protocol: keep prior device/history records untouched in their old DB.
-const DB_NAME = "sideword-test-client-p256-payload-v1";
+// Isolate HPKE device keys and immutable retries from the previous envelope format.
+const DB_NAME = "sideword-client-hpke-v2";
 const STORE_NAME = "device";
 const IDENTITY_KEY = "identity";
 const HISTORY_PREFIX = "history:";
@@ -190,7 +190,7 @@ let presenceTimer = null;
 let followResizedMessages = true;
 
 elements.messageList.addEventListener("scroll", () => {
-  if (!conversationVisible()) return;
+  if (!conversationVisible() || document.visibilityState !== "visible") return;
   const list = elements.messageList;
   followResizedMessages = list.scrollHeight - list.clientHeight - list.scrollTop <= 32;
   list.setAttribute("data-follow-latest", String(followResizedMessages));
@@ -201,7 +201,7 @@ elements.messageList.addEventListener("scroll", () => {
 let messageResizeObserver = null;
 if (typeof ResizeObserver === "function") {
   messageResizeObserver = new ResizeObserver(() => {
-    if (conversationVisible() && followResizedMessages) {
+    if (document.visibilityState === "visible" && conversationVisible() && followResizedMessages) {
       elements.messageList.scrollTop = elements.messageList.scrollHeight;
     }
     refreshVisibleReads();
@@ -520,10 +520,15 @@ function storageFailure(error, explanation) {
 }
 
 function unreadableIdentity(value) {
-  return value === null || Boolean(value && (
-    (Object.hasOwn(value, "privateKey") && !value.privateKey)
-    || (Object.hasOwn(value, "storageKey") && !value.storageKey)
-  ));
+  if (value === undefined) return false; // IndexedDB found no record.
+  const { privateKey, storageKey } = value || {};
+  return typeof value?.publicKey !== "string" || !value.publicKey
+    || privateKey?.type !== "private" || privateKey.extractable !== false
+    || privateKey.algorithm?.name !== "ECDH" || privateKey.algorithm.namedCurve !== "P-256"
+    || !Array.isArray(privateKey.usages) || !privateKey.usages.includes("deriveBits")
+    || storageKey?.type !== "secret" || storageKey.extractable !== false
+    || storageKey.algorithm?.name !== "AES-GCM" || storageKey.algorithm.length !== 256
+    || !Array.isArray(storageKey.usages) || !storageKey.usages.includes("encrypt") || !storageKey.usages.includes("decrypt");
 }
 
 function bytesToBase64(bytes) {
@@ -573,17 +578,25 @@ async function writeIdentity(value, updateSession = false) {
         transaction.abort();
         return;
       }
+      if (current.result && current.result.publicKey !== value.publicKey) {
+        failure = new DeviceStorageError("Another tab saved a different device identity. Reload to use the saved keys.");
+        transaction.abort();
+        return;
+      }
       // Routine profile/history updates must not overwrite a newer rotation
       // committed by another tab while a network request was in flight.
       if (!updateSession && current.result && current.result.publicId === value.publicId) {
-        for (const field of ["token", "suspendedToken", "refreshCredential", "sessionId",
-          "tokenExpiresAt", "sessionExpiresAt", "pendingRefreshCredential",
+        for (const field of ["suspendedToken", "refreshCredential", "sessionId",
+          "sessionExpiresAt", "pendingRefreshCredential",
           "activeInviteToken", "activeInviteChatId"]) {
           if (Object.hasOwn(current.result, field)) value[field] = current.result[field];
           else delete value[field];
         }
       }
-      store.put(value, IDENTITY_KEY);
+      const record = { ...value };
+      delete record.token;
+      delete record.tokenExpiresAt;
+      store.put(record, IDENTITY_KEY);
     };
     transaction.oncomplete = () => {
       database.close();
@@ -630,21 +643,28 @@ async function generateIdentity() {
   };
 }
 
-async function ensureStorageKey() {
-  if (!identity || identity.storageKey) return;
-  identity.storageKey = await crypto.subtle.generateKey(
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
-  );
-  await writeIdentity(identity);
-}
-
 async function verifyIdentityPersistence() {
   const stored = await readIdentity();
   if (!stored?.privateKey || !stored.storageKey) throw new DeviceStorageError();
   if (stored.publicId !== identity.publicId || stored.publicKey !== identity.publicKey) {
     throw new ClientError("The device saved in this browser no longer matches the device this tab loaded. Its participant ID or encryption key changed. Chat is paused to avoid using the wrong identity.");
+  }
+  // Exercise the restored handles before an irreversible invite claim. Comparing
+  // metadata alone cannot detect a private key that no longer matches its point.
+  const probeId = "local-device-check";
+  const device = { ...stored, publicId: probeId };
+  const peer = { public_id: probeId, public_key: stored.publicKey };
+  try {
+    const ciphertext = await SidewordProtocol.encryptForRecipient(device, probeId, 0, probeId, peer);
+    const plaintext = await SidewordProtocol.decryptMessage(device, {
+      ciphertext, chat_id: 0, client_message_id: probeId, sender_public_id: probeId,
+    }, peer);
+    if (plaintext !== probeId) throw new DeviceStorageError();
+    const record = await sealLocalRecord(probeId, probeId);
+    await crypto.subtle.decrypt({ name: "AES-GCM", iv: record.iv, additionalData: encoder.encode(probeId) },
+      stored.storageKey, record.ciphertext);
+  } catch {
+    throw new DeviceStorageError();
   }
 }
 
@@ -871,9 +891,9 @@ function requestError(status, detail, context = "Chat request failed") {
       : "The chat service rejected this request.");
   if (status === 422 && Array.isArray(detail) && detail.some(item => (
     Array.isArray(item?.loc) && item.loc.length === 2
-    && item.loc[0] === "body" && item.loc[1] === "public_key"
+    && item.loc[0] === "body" && item.loc[1] === "hpke_public_key"
   ))) {
-    explanation = "The service rejected this device's public encryption key. The client and server may use different test encryption formats.";
+    explanation = "The service rejected this device's public encryption key. The client and server may use different encryption formats.";
   }
   return new ClientError(`${context} (HTTP ${status}). ${explanation}`);
 }
@@ -937,7 +957,7 @@ async function invalidateSession(reason = "Session expired") {
   clearPresence();
   messageProfileReady = false;
   refreshVisibleReads();
-  if (identity.token) identity.suspendedToken = identity.token;
+  identity.suspendedToken = true;
   identity.token = null;
   accessDeadline = null;
   checkAccessExpiry();
@@ -962,8 +982,26 @@ async function deviceLock(name, action) {
   return navigator.locks.request(`sideword:${name}`, action);
 }
 
+function hasBrowserSession() {
+  return Boolean(identity && !identity.suspendedToken && (identity.token || identity.refreshCredential));
+}
+
+async function ensureBrowserDevice() {
+  await deviceLock("browser-device", async () => {
+    const response = await fetchClient("/api/v1/sessions/browser-device", {
+      method: "POST", headers: { "X-Sideword-Client": "web" }, cache: "no-store",
+    });
+    if (!response.ok) throw requestError(response.status, undefined, "Could not prepare this browser session");
+  });
+}
+
+async function inviteIdentifier(token) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return bytesToBase64(new Uint8Array(hash));
+}
+
 async function ensureFreshSession(force = false) {
-  if (!identity?.token) return;
+  if (!hasBrowserSession()) return;
   const previousToken = identity.token;
   await deviceLock("session", async () => {
     const stored = await readIdentity();
@@ -973,17 +1011,22 @@ async function ensureFreshSession(force = false) {
     if (stored.publicId !== identity.publicId || stored.publicKey !== identity.publicKey) {
       throw new ClientError("The device saved in this browser no longer matches the device this tab loaded. Its participant ID or encryption key changed. Chat is paused to avoid using the wrong identity.");
     }
+    if (stored.sessionId === identity.sessionId && identity.token && !stored.suspendedToken) {
+      stored.token = identity.token;
+      stored.tokenExpiresAt = identity.tokenExpiresAt;
+    }
     identity = stored;
-    if ((!force || identity.token !== previousToken) && identity.refreshCredential
+    if (identity.suspendedToken) throw new SessionExpiredError("The saved session is paused.");
+    if (identity.token && (!force || identity.token !== previousToken) && identity.refreshCredential
         && Date.now() < identity.tokenExpiresAt - 60000) return;
     if (!identity.refreshCredential) {
       await invalidateSession("This saved login is missing its refresh credential; reopen its invite to recover access");
     }
     identity.pendingRefreshCredential ||= randomCredential();
     await writeIdentity(identity, true); // Keep the proposed rotation if the response/save is lost.
-    const response = await fetchClient("/api/v1/sessions/refresh", {
+    const response = await fetchClient("/api/v1/sessions/browser-refresh", {
       method: "POST", cache: "no-store",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Sideword-Client": "web" },
       body: JSON.stringify({
         credential: identity.refreshCredential, next_credential: identity.pendingRefreshCredential,
       }),
@@ -1007,8 +1050,9 @@ async function ensureFreshSession(force = false) {
 
 async function api(path, options = {}) {
   const activation = path.includes("/links/");
-  if (!activation && identity?.token) await ensureFreshSession();
+  if (hasBrowserSession() && (!activation || !identity.token)) await ensureFreshSession();
   const headers = new Headers(options.headers || {});
+  if (path === "/api/v1/links/browser-activate") headers.set("X-Sideword-Client", "web");
   if (options.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -2228,10 +2272,12 @@ function scheduleVisiblePreviews() {
   if (!mediaPreviews || previewTimer !== null) return;
   previewTimer = window.setTimeout(() => {
     previewTimer = null;
-    if (!pageActive || document.visibilityState !== "visible" || !conversationVisible()) {
+    if (!pageActive || !conversationVisible()) {
       mediaPreviews?.clear(); shownPreviews.clear(); return;
     }
+    if (document.visibilityState !== "visible") return;
     const list = elements.messageList.getBoundingClientRect();
+    if (list.bottom <= list.top || list.right <= list.left) return;
     const candidates = new Set(messageVisibilityObserver ? visibleMessageNodes : renderedMessages.values());
     for (const node of shownPreviews) candidates.add(node);
     const near = new Set(), visible = new Set();
@@ -2982,7 +3028,7 @@ function selectChat(chatId, openAtLatest = false) {
     : changedKey ? "Messaging is blocked because a participant's encryption key changed."
     : waitingForPeer ? "Sending is unavailable until another participant joins."
     : !chat ? "Select a conversation to send a message."
-    : selectedFile ? "Ready to send · Optional message above the attachment"
+    : selectedFile ? "Add a message or choose Send file to send the attachment on its own."
     : "Enter to send · Shift+Enter for a new line";
   renderChats();
   renderMessages(openAtLatest);
@@ -2994,7 +3040,7 @@ function selectChat(chatId, openAtLatest = false) {
 }
 
 function updateIdentityUi() {
-  const active = Boolean(!invitePending && identity?.token && identity?.publicId);
+  const active = Boolean(!invitePending && hasBrowserSession() && identity?.publicId);
   elements.loadingPanel.hidden = true;
   elements.setupPanel.hidden = active;
   elements.clientPanel.hidden = !active;
@@ -3007,7 +3053,7 @@ function updateIdentityUi() {
 
 function updateConnectionState(connected) {
   if (!connected) clearPresence();
-  const active = Boolean(!invitePending && identity?.token && identity?.publicId);
+  const active = Boolean(!invitePending && hasBrowserSession() && identity?.publicId);
   elements.connectionState.classList.toggle("online", active && connected);
   elements.identityLabel.textContent = active
     ? (connected ? "Connected" : "Connected · updates may be delayed")
@@ -3017,7 +3063,7 @@ function updateConnectionState(connected) {
 }
 
 async function loadChats() {
-  if (invitePending || !identity?.token) return;
+  if (invitePending || !hasBrowserSession()) return;
   const data = await api("/api/v1/me");
   const deadline = data.session_expires_at || data.access_expires_at;
   accessDeadline = deadline
@@ -3395,7 +3441,7 @@ async function transferMedia() {
 
 async function synchronize({ initial = false } = {}) {
   if (!pageActive || globalThis.navigator?.onLine === false
-      || invitePending || !identity?.token || synchronizing) return;
+      || invitePending || !hasBrowserSession() || synchronizing) return;
   synchronizing = true;
   try {
     await loadChats();
@@ -3615,22 +3661,23 @@ elements.activationForm.addEventListener("submit", async (event) => {
   submitButton.disabled = true;
   try {
     if (!identity) identity = await generateIdentity();
-    await ensureStorageKey();
-    const resumeCredential = await prepareInviteResume(token);
+    await ensureBrowserDevice();
+    const inviteId = await inviteIdentifier(token);
+    const resumeCredential = await prepareInviteResume(inviteId);
     identity.activationCredentials ||= {};
-    identity.activationCredentials[token] ||= randomCredential();
+    identity.activationCredentials[inviteId] ||= randomCredential();
     await writeIdentity(identity);
     // Verify a separate read transaction before admission can consume a slot.
     await verifyIdentityPersistence();
-    const sessionCredential = identity.activationCredentials[token];
+    const sessionCredential = identity.activationCredentials[inviteId];
     const previousPublicId = identity.publicId;
     const password = elements.roomPassword.value;
     elements.roomPassword.value = "";
-    const result = await api("/api/v1/links/activate", {
+    const result = await api("/api/v1/links/browser-activate", {
       method: "POST",
       body: JSON.stringify({
         token,
-        public_key: identity.publicKey,
+        hpke_public_key: identity.publicKey,
         display_name: displayName,
         password: password || undefined,
         resume_credential: resumeCredential,
@@ -3668,11 +3715,11 @@ elements.activationForm.addEventListener("submit", async (event) => {
     identity.sessionId = result.session_id;
     identity.tokenExpiresAt = Date.parse(result.access_expires_at);
     identity.sessionExpiresAt = Date.parse(result.session_expires_at);
-    delete identity.activationCredentials[token];
+    delete identity.activationCredentials[inviteId];
     delete identity.pendingRefreshCredential;
     identity.suspendedToken = null;
     identity.publicId = result.user.public_id;
-    identity.activeInviteToken = token;
+    identity.activeInviteToken = inviteId;
     identity.activeInviteChatId = result.chat.id;
     await writeIdentity(identity, true);
     selectedChatId = result.chat.id;
@@ -3722,6 +3769,7 @@ elements.messageInput.addEventListener("keydown", (event) => {
       || event.ctrlKey || event.altKey || event.metaKey) return;
   event.preventDefault();
   if (event.repeat || elements.messageInput.disabled || elements.sendButton.disabled) return;
+  if (selectedFile && !elements.messageInput.value.trim()) return;
   elements.messageForm.requestSubmit(elements.sendButton);
 });
 
@@ -3797,7 +3845,7 @@ async function removeOutbox(key) {
 }
 
 async function flushOutbox() {
-  if (invitePending || !identity?.token) return;
+  if (invitePending || !hasBrowserSession()) return;
   await deviceLock(`outbox:${identity.publicId}`, async () => {
     const records = await readHistoryRecords(`outbox:${identity.publicId}:`);
     for (const stored of records) {
@@ -4102,8 +4150,11 @@ function stageAttachmentFiles(files) {
   try { selectAttachment(files[0]); }
   catch (error) { composerError(errorMessage(error)); }
   selectChat(selectedChatId);
-  if (selectedFile) void prepareSelectedImage(selectedFile, selectedChatId);
-  if (selectedFile && !elements.sendButton.disabled) elements.sendButton.focus();
+  if (!selectedFile) return;
+  if (!elements.messageInput.disabled && document.activeElement !== elements.messageInput) {
+    elements.messageInput.focus({ preventScroll: true });
+  }
+  void prepareSelectedImage(selectedFile, selectedChatId);
 }
 
 function hasTransferFiles(transfer) {
@@ -4271,7 +4322,8 @@ elements.refreshButton.addEventListener("click", refresh);
 document.querySelector("#reconnect-session").addEventListener("click", async (event) => {
   if (invitePending || !identity?.suspendedToken) return;
   event.target.disabled = true;
-  identity.token = identity.suspendedToken;
+  identity.suspendedToken = false;
+  await writeIdentity(identity, true);
   try {
     await loadChats();
     identity.suspendedToken = null;
@@ -4281,7 +4333,8 @@ document.querySelector("#reconnect-session").addEventListener("click", async (ev
     await synchronize();
   } catch (error) {
     identity.token = null;
-    await writeIdentity(identity);
+    identity.suspendedToken = true;
+    await writeIdentity(identity, true);
     updateIdentityUi();
     showToast(errorMessage(error), true);
   } finally {
@@ -4303,17 +4356,16 @@ elements.resetButton.addEventListener("click", async () => {
 });
 
 async function start() {
+  scrubInviteFromUrl();
   if (!window.isSecureContext) throw new ClientError("This page is not running in a secure browser context. Chat requires HTTPS or localhost.");
   if (!window.crypto?.subtle) throw new ClientError("The browser's encryption features are unavailable, so this client cannot create or use chat keys.");
   if (!window.indexedDB) throw new ClientError("The browser's local database is unavailable, so this client cannot save device keys or chat history.");
   identity = await readIdentity();
-  scrubInviteFromUrl();
   const requestedInvite = (elements.inviteToken.value || "").trim();
-  invitePending = Boolean(requestedInvite && requestedInvite !== identity?.activeInviteToken);
+  invitePending = Boolean(requestedInvite && await inviteIdentifier(requestedInvite) !== identity?.activeInviteToken);
   if (!invitePending) restoreChatView();
-  await ensureStorageKey();
   if (!invitePending) await loadStoredHistory();
-  if (!invitePending && identity?.token) {
+  if (!invitePending && hasBrowserSession()) {
     await refresh({ initial: true });
   }
   // Apply the first chat snapshot before revealing the workspace. Failed refreshes
@@ -4325,12 +4377,14 @@ async function start() {
   window.setInterval(checkAccessExpiry, 1000);
 }
 
-// The invite credential stays in the server-filled form only: remove it from the address bar
-// and this session-history entry so it is not kept in history, bookmarks or screenshots.
 function scrubInviteFromUrl() {
-  const search = window.location?.search;
-  if (!search || !new URLSearchParams(search).has("invite")) return;
-  history.replaceState(history.state, "", window.location.pathname);
+  if (!window.location?.hash) return;
+  const fragment = new URLSearchParams(window.location.hash.slice(1));
+  if (fragment.has("invite")) {
+    const token = fragment.get("invite");
+    if (/^[A-Za-z0-9_-]{20,128}$/.test(token)) elements.inviteToken.value = token;
+    history.replaceState(history.state, "", window.location.pathname);
+  }
 }
 
 // Access tokens renew automatically; only an actually expired session is surfaced.
@@ -4366,7 +4420,7 @@ window.addEventListener("pageshow", (event) => {
   }
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible") mediaPreviews?.clear();
+  if (document.visibilityState !== "visible") mediaPreviews?.cancelPending();
   refreshVisibleReads();
   if (document.visibilityState === "visible") {
     scheduleVisiblePreviews();

@@ -58,7 +58,7 @@ async def _redirect_if_anonymous(admin: Admin | None) -> Admin | RedirectRespons
 
 def _link_url(link: Link) -> str:
     base = _settings.public_url.rstrip("/")
-    return f"{base}/l/{link.token}"
+    return f"{base}/l#invite={link.token}"
 
 
 @router.get("/", response_class=HTMLResponse)

@@ -1,43 +1,46 @@
-# Sideword web client P-256 protocol v1
+# Sideword web client HPKE envelope v2
 
-No recipient forward secrecy or post-compromise recovery. The backend and bundled
-web client share one application release; HTTP API, WebSocket, message payload and
-cryptographic envelope versions remain independent. See
-[version meanings](../CONTRIBUTING.md#application-and-contract-versions).
-`client-protocol.js` owns Web Crypto/payload operations; `client-media.js` owns local
-preview validation/resources; `client-links.js` owns link detection; `client-emoji.js` owns
-emoji detection and the picker; `client.js` owns trust, DOM, networking and persistence.
-See [security limits](SECURITY_REVIEW.md).
+Use this contract for interoperable clients. The relay treats message bodies as opaque.
+[API](API.md) · [Threat model and evidence](SECURITY_REVIEW.md)
 
 ## Wire representation
 
-API `ciphertext` is standard base64 of UTF-8 envelope JSON:
+The web client uses RFC 9180 authenticated HPKE, mode 0x02, with
+DHKEM(P-256, HKDF-SHA256) (0x0010), HKDF-SHA256 (0x0001) and AES-256-GCM
+(0x0002). Envelope version 2 selects this entire suite. There is no negotiation.
+[HPKE specification](https://www.rfc-editor.org/rfc/rfc9180.html)
+
+API `ciphertext` is standard base64 of UTF-8 JSON with exactly these fields:
 
 ```json
-{"v":1,"alg":"P256-2DH-HKDF-SHA256-AES256GCM","epk":"<base64 65-byte point>","salt":"<base64 16 bytes>","iv":"<base64 12 bytes>","ct":"<base64 ciphertext + 16-byte tag>"}
+{"v":2,"enc":"<base64 65-byte encapsulated P-256 point>","ct":"<base64 ciphertext with 16-byte tag>"}
 ```
 
-Use uncompressed SEC1 P-256 points (`0x04 || X || Y`, 32-byte coordinates); validate
-curve membership and reject compressed/other-curve keys. For each recipient:
+Use uncompressed SEC1 public points and validate curve membership. The sender uses
+its pinned-by-peers device key as the HPKE authentication key and the recipient's
+pinned public key for encapsulation. Use a fresh single-shot sender context for
+each recipient and each new envelope. The receiver supplies its device key and the
+pinned public key associated with the envelope's authenticated sender identity.
 
-1. Generate a fresh ephemeral ECDH pair, random 16-byte salt and 12-byte IV with CSPRNG.
-2. Concatenate `DH(sender_identity_private, recipient_public) || DH(ephemeral_private,
-   recipient_public)` (64 bytes); recipient derives equivalents with its private key.
-3. HKDF-SHA-256 derives an AES-256-GCM key using that secret, salt and UTF-8 info:
-   `sideword-web-p256-v1|{chat_id}|{client_message_id}|{sender_public_id}|{recipient_public_id}`.
-   Use decimal chat ID and exact API strings.
-4. Encrypt UTF-8 plaintext with that key/IV and the same context as AAD; append a
-   128-bit GCM tag. Discard derived secrets/ephemeral keys; JS cannot guarantee erasure.
+The HPKE `info` bytes are the UTF-8 encoding of ECMAScript `JSON.stringify` on
+the array below, without whitespace. The chat ID is a JSON number and the other
+elements are strings. HPKE application AAD is empty. The library derives the AEAD
+key and nonce. The relay's row ID, timestamps, display names and group roster are
+outside the authenticated context.
 
-Reject unsupported formats/algorithms, invalid DH and authentication failures without
-plaintext/weaker fallback. Context does not authenticate names, timestamps or group
-membership. Groups use separate per-recipient envelopes, never a shared group key.
+```json
+["sideword-hpke-v2",7,"fixture-message","alice","bob"]
+```
+
+Reject unsupported versions, extra fields, invalid points, authentication failure
+and invalid UTF-8 before saving or acknowledging. Groups use one authenticated
+envelope per recipient. Retry identical saved envelopes without generating new ones.
 
 ## Application payload v1
 
-Plaintext JSON has exactly one of these field sets:
+Use one JSON object per payload. Common file and text examples follow.
 
-```json
+```text
 {"v":1,"type":"text","text":"Hello"}
 {"v":1,"type":"attachment-ref","text":"Optional message","name":"example.bin","mime":"application/octet-stream","size":3,"media_id":"<message-id>.media"}
 {"v":1,"type":"attachment","name":"example.bin","mime":"application/octet-stream","size":3,"data":"AP8B"}
@@ -55,8 +58,6 @@ Plaintext JSON has exactly one of these field sets:
   attaches a preview loaded after sending to the sender's own earlier text message (`target`:
   1–58 ASCII letters, digits, underscores or hyphens). Recipients resolve the target within
   the same chat and sender only, keep the first preview, and show none of these messages.
-  Clients before 0.20.0 reject inline previews and clients before 0.21.0 reject follow-ups;
-  such messages stay queued until the client is reloaded.
 - Reaction: `{"v":1,"type":"reaction","target_author":"<public ID>","target":"<client message ID>","emoji":"👍","rev":1}`
   sets or, with `"emoji":null`, removes the sender's one reaction to a message in the same
   chat. `emoji` is exactly one of 👍 ❤️ (U+2764 U+FE0F) 😂 🤔 😢; `target_author` and `target`
@@ -106,11 +107,11 @@ Maximal file with maximally escaped metadata:
 | File base64 | 1,398,104 |
 | Payload JSON | 1,399,960 |
 | GCM output + tag | 1,399,976 |
-| Envelope JSON | 1,866,845 |
-| Outer base64 per recipient | 2,489,128 |
+| Envelope JSON | 1,866,748 |
+| Outer base64 per recipient | 2,489,000 |
 
-Base64 length is `4 * ceil(n/3)`; envelope fields add 209 bytes plus base64 ciphertext.
-The conservative four-recipient HTTP bound is 9,959,328 bytes, below 10 MiB; five
+Base64 length is `4 * ceil(n/3)`; envelope fields add 112 bytes plus base64 ciphertext.
+The conservative four-recipient HTTP bound is under 10 million bytes, below 10 MiB; five
 maximal copies exceed it. Smaller files support up to 100 recipients, within quotas.
 The relay bounds opaque resources, not verified plaintext size/type. See [API limits](API.md#send-retries-and-capacity).
 
@@ -141,7 +142,8 @@ Strip optional PNG metadata without decompression from preview copies; colors ma
 Native decoder safety remains a [verification limit](SECURITY_REVIEW.md#verification-record-and-gaps).
 
 Use typed local Blobs; preserve originals, encryption and ACK independence. Reuse nearby
-previews; revoke distant/removed/chat-switched/session-invalidated/hidden-page URLs.
+decoded previews across tab switches. Cancel unfinished decodes when the tab hides.
+Revoke URLs for distant or removed messages, chat or session changes, and page unload/pagehide.
 Canceled decodes retain slots until settled; stuck decoders may require reload. CSP
 permits Blob URLs only for images; no external requests. Unsupported files stay downloadable.
 
@@ -169,42 +171,23 @@ disabled until reduction succeeds, and failure removes the selection with an err
 
 ### Links and link previews
 
-Only explicit `http://`/`https://` URLs in decrypted text become links; other schemes and
-bare domains stay text. Bidi/zero-width characters end a URL. Links are DOM anchors with
-the typed text, the parsed `href`, `noopener noreferrer` and a new tab; payloads and history
-are unchanged.
+Render explicit HTTP(S) links as text-backed anchors with the original visible URL and
+`noopener noreferrer`. Bidi and zero-width characters end the URL. Warn about
+userinfo, mixed scripts and lookalikes. Other schemes and bare domains stay text.
 
-Hosts with text before `@`, mixed scripts or Latin lookalike letters get an inline warning;
-this is a heuristic, not a full confusable check.
-
-Previews are made by the sender and sent inside the encrypted `text` payload, so recipients
-never fetch anything and link owners cannot see when a message is opened. With the device
-setting on (the default) and the server offering previews, the draft's first HTTPS link is
-sent to the [link-preview API](API.md#link-previews) once it looks complete (followed by
-text, pasted, or after a pause); removing it cancels the request and drops the result. Send never waits: a
-ready preview goes inside the message; otherwise loading continues (or starts) and the preview
-follows to the same recipients in an encrypted `link-preview` message, so both sides see the
-card appear later. The image is included only when every recipient copy stays within half the
-send limit. Previews live in encrypted history with their message.
-
-Recipients show a preview only if its `url` is the message's first previewable link, revalidate
-images locally, and always show the link's own host. Preview text is sender-controlled and can
-be misleading, like any message text. Text renders with `textContent`; images are shown from
-Blob URLs. The setting also hides received previews; without one, nothing is shown under the
-link.
+When enabled, sender previews disclose the draft’s first eligible HTTPS URL to the
+[preview service](API.md#link-previews). Changing the draft cancels stale work.
+Send immediately. Include a ready preview inline or send an encrypted follow-up
+to the original recipients. Include its image only if all copies fit half the send
+limit. Recipients never fetch the URL. Match the preview URL to the message’s first
+eligible link, show its actual host and validate image bytes before displaying them.
+Render sender-provided text with `textContent`. Disabling previews also hides received cards.
 
 ### Emoji
 
-Emoji are ordinary Unicode text in the `text` payload; there is no emoji payload type. The
-picker loads a same-origin static catalog of standard (RGI) emoji in default skin tone on
-first open and inserts one whole emoji at the caret or over the selection, widened to whole
-grapheme clusters. It refuses an emoji that would exceed the 16,000-byte or 16,000-character
-limit instead of truncating it. Typed or pasted emoji, including skin tones, flags and ZWJ
-sequences, are kept as written.
-
-Messages of only one to three emoji (spaces allowed) render larger without a bubble; links,
-files and mixed text render normally. Up to 24 recently used emoji are kept unencrypted in
-this device's `localStorage`, validated on read and removed by Reset device.
+Emoji use ordinary Unicode text and count towards the text limit. Preserve whole
+grapheme clusters when editing. Reset device clears up to 24 recent emoji stored
+in plaintext local preferences.
 
 ### Reactions
 
@@ -228,10 +211,6 @@ and pending-send recovery, and show as soon as they are queued. An unsent reacti
 marked until it is sent or replaced. Participants who join later do not receive earlier
 reactions.
 
-Clients before 0.24.0 reject reaction payloads as unsupported: they keep them queued without
-acknowledging them, show "Message retained for retry", and apply nothing until updated or
-until the content expires.
-
 ### Replies
 
 A reply is an ordinary text or file-reference message with an encrypted `reply` field, so
@@ -246,12 +225,7 @@ quoted by the sender, because it is sender-controlled and unverified. Once the t
 arrives, in any order or after reload, the quote shows the device's own copy instead.
 Filenames are never quoted.
 
-Replies are composed per conversation in memory and cleared only after the reply is
-durably queued; a send that fails earlier keeps the text and reply. Selecting a quote scrolls
-to the original and outlines it briefly.
-
-Clients before 0.25.0 reject payloads with `reply`: they keep such messages queued without
-acknowledging or showing them until updated or until the content expires.
+Keep a reply draft until its outgoing message is durably queued.
 
 ## Identity checks and local state
 
@@ -260,11 +234,23 @@ trusted channel. First-use pins bind peer ID/local key/origin; atomic writes pre
 tab overwrites, and mismatches block sending/decryption. Pins cannot authenticate
 initial substitution, a malicious roster or served code. Names grant no trust.
 
-IndexedDB `sideword-test-client-p256-payload-v1` v1, store `device`, holds non-exportable
+IndexedDB `sideword-client-hpke-v2` v1, store `device`, holds non-exportable
 identity/history CryptoKeys. History/outboxes use separate AES-256-GCM, fresh 12-byte IVs
 and full storage key as AAD; no plaintext/key export fallback. Origins have independent
 state. Preserve unreadable keys/history and fail admission/renewal closed on storage or
 identity mismatch; never silently replace keys. See [devices](SESSION_LIFECYCLE.md#persistence-devices-and-reconnects).
+
+## Native mobile clients
+
+iOS and Android can use the same suite, context bytes, v2 envelope and bearer API.
+Apple CryptoKit provides an authenticated HPKE sender and recipient. The macOS
+CryptoKit receiver opened a message produced by the bundled JavaScript. Android
+Keystore supports ECDH with `PURPOSE_AGREE_KEY` from API 31. An Android HPKE
+provider must support Auth mode and work with the chosen device key handle.
+Verify both directions with the web client, including non-exportable key use,
+process death, outbox/ACK durability and delayed media on each target OS.
+Neither native platform has a released Sideword client.
+[Apple CryptoKit](https://developer.apple.com/documentation/cryptokit/hpke/sender/init(recipientkey:ciphersuite:info:authenticatedby:)) · [Android Keystore](https://developer.android.com/reference/android/security/keystore/KeyProperties#PURPOSE_AGREE_KEY)
 
 ## Delivery requirements for future clients
 

@@ -426,12 +426,12 @@ test('the emoji control follows composer availability and picked emoji send thro
 
 test('emoji text survives encryption and payload validation at the exact UTF-8 limit', async () => {
   const context = vm.createContext({ TextEncoder, TextDecoder, DOMException, crypto: webcrypto, btoa, atob });
-  vm.runInContext(fs.readFileSync('app/static/client-protocol.js', 'utf8'), context);
+  require('./load_protocol.cjs')(context);
   const protocol = vm.runInContext('SidewordProtocol', context);
   const identity = async publicId => {
     const pair = await webcrypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
     const raw = new Uint8Array(await webcrypto.subtle.exportKey('raw', pair.publicKey));
-    return { publicId, privateKey: pair.privateKey, public_id: publicId, public_key: protocol.bytesToBase64(raw) };
+    return { publicId, publicKey: protocol.bytesToBase64(raw), privateKey: pair.privateKey, public_id: publicId, public_key: protocol.bytesToBase64(raw) };
   };
   const alice = await identity('alice'), bob = await identity('bob');
   for (const text of ['👨‍👩‍👧‍👦🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}🇺🇦 1️⃣ ❤️‍🔥 👍🏿 mixed ✓', '😀'.repeat(4000)]) {

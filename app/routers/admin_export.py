@@ -66,7 +66,7 @@ async def export_bundle(
     chat_index_by_id: dict[int, int] = {c.id: i for i, c in enumerate(chats)}
 
     bundle: dict[str, Any] = {
-        "version": 2,
+        "version": 3,
         "generated_at": _dt_iso(datetime.now(timezone.utc)),
         "users": [
             {
@@ -156,7 +156,7 @@ async def import_bundle(
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=400, detail=f"invalid JSON: {exc}") from exc
 
-    if not isinstance(data, dict) or data.get("version") != 2:
+    if not isinstance(data, dict) or data.get("version") != 3:
         raise HTTPException(status_code=400, detail="unsupported bundle version")
 
     if not {"users", "chats", "links"} <= data.keys() or any(

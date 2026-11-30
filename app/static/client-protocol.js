@@ -1,6 +1,6 @@
 "use strict";
 
-// P-256 test wire protocol. No DOM, storage, network, or implicit identity state.
+// RFC 9180 Auth mode. No DOM, storage, network, or implicit identity state.
 // See docs/PROTOCOL.md before implementing another client. This is not a ratchet.
 const SidewordProtocol = (() => {
   class ProtocolError extends Error {}
@@ -39,7 +39,7 @@ const SidewordProtocol = (() => {
   const REPLY_FIELDS = ["author", "target", "excerpt"];
   const MAX_REPLY_EXCERPT = 200;
   // Controls, bidirectional formatting and unpaired surrogates never appear in an excerpt.
-  const EXCERPT_FORBIDDEN = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  const EXCERPT_FORBIDDEN = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/u;
 
   function payloadError() {
     return new ProtocolError("Invalid or unsupported message payload. The message was not saved or acknowledged.");
@@ -192,7 +192,7 @@ const SidewordProtocol = (() => {
   }
 
   function envelopeContext(chatId, messageId, senderId, recipientId) {
-    return encoder.encode(`sideword-web-p256-v1|${chatId}|${messageId}|${senderId}|${recipientId}`);
+    return encoder.encode(JSON.stringify(["sideword-hpke-v2", chatId, messageId, senderId, recipientId]));
   }
 
   async function importPublicKey(value) {
@@ -206,62 +206,33 @@ const SidewordProtocol = (() => {
       throw new ProtocolError("Invalid P-256 public key: the participant's encryption key has the wrong format.");
     }
     try {
-      return await crypto.subtle.importKey("raw", bytes, keyAlgorithm, false, []);
+      return await crypto.subtle.importKey("raw", bytes, keyAlgorithm, true, []);
     } catch (error) {
       if (error instanceof DOMException && error.name === "NotSupportedError") throw error;
       throw new ProtocolError("Invalid P-256 public key: the supplied point is not a valid key on this curve.");
     }
   }
 
-  async function deriveSharedSecret(privateKey, publicKey) {
-    return new Uint8Array(await crypto.subtle.deriveBits(
-      { name: "ECDH", public: publicKey },
-      privateKey,
-      256,
-    ));
+  // hpke-js serializes public keys as part of the RFC 9180 KEM context. Supply both
+  // halves of the identity and generate ephemeral private keys as non-exportable.
+  class DeviceKem extends SidewordHpke.DhkemP256HkdfSha256 {
+    generateKeyPair() { return crypto.subtle.generateKey(keyAlgorithm, false, ["deriveBits"]); }
   }
+  const suite = new SidewordHpke.CipherSuite({ kem: new DeviceKem(),
+    kdf: new SidewordHpke.HkdfSha256(), aead: new SidewordHpke.Aes256Gcm() });
 
-  async function deriveMessageKey(sharedSecret, salt, info, usage) {
-    const material = await crypto.subtle.importKey("raw", sharedSecret, "HKDF", false, ["deriveKey"]);
-    sharedSecret.fill(0);
-    return crypto.subtle.deriveKey(
-      { name: "HKDF", hash: "SHA-256", salt, info },
-      material,
-      { name: "AES-GCM", length: 256 },
-      false,
-      [usage],
-    );
+  async function deviceKeyPair(identity) {
+    if (!identity.privateKey) throw new ProtocolError("Device encryption key unavailable.");
+    return { privateKey: identity.privateKey, publicKey: await importPublicKey(identity.publicKey) };
   }
 
   async function encryptForRecipient(identity, plaintext, chatId, messageId, recipient) {
-    if (encoder.encode(plaintext).length > MAX_PAYLOAD_BYTES) throw payloadError();
-    const recipientKey = await importPublicKey(recipient.public_key);
-    const ephemeral = await crypto.subtle.generateKey(keyAlgorithm, false, ["deriveBits"]);
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const bytes = encoder.encode(plaintext);
+    if (bytes.length > MAX_PAYLOAD_BYTES) throw payloadError();
     const info = envelopeContext(chatId, messageId, identity.publicId, recipient.public_id);
-    const staticSecret = await deriveSharedSecret(identity.privateKey, recipientKey);
-    const ephemeralSecret = await deriveSharedSecret(ephemeral.privateKey, recipientKey);
-    const combinedSecret = new Uint8Array(staticSecret.length + ephemeralSecret.length);
-    combinedSecret.set(staticSecret);
-    combinedSecret.set(ephemeralSecret, staticSecret.length);
-    staticSecret.fill(0);
-    ephemeralSecret.fill(0);
-    const key = await deriveMessageKey(combinedSecret, salt, info, "encrypt");
-    const ciphertext = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv, additionalData: info, tagLength: 128 },
-      key,
-      encoder.encode(plaintext),
-    );
-    const ephemeralPublicKey = await crypto.subtle.exportKey("raw", ephemeral.publicKey);
-    const envelope = {
-      v: 1,
-      alg: "P256-2DH-HKDF-SHA256-AES256GCM",
-      epk: bytesToBase64(new Uint8Array(ephemeralPublicKey)),
-      salt: bytesToBase64(salt),
-      iv: bytesToBase64(iv),
-      ct: bytesToBase64(new Uint8Array(ciphertext)),
-    };
+    const { enc, ct } = await suite.seal({ senderKey: await deviceKeyPair(identity),
+      recipientPublicKey: await importPublicKey(recipient.public_key), info }, bytes);
+    const envelope = { v: 2, enc: bytesToBase64(new Uint8Array(enc)), ct: bytesToBase64(new Uint8Array(ct)) };
     return bytesToBase64(encoder.encode(JSON.stringify(envelope)));
   }
 
@@ -273,43 +244,31 @@ const SidewordProtocol = (() => {
     } catch {
       throw new ProtocolError("Invalid ciphertext format: this message is not valid encrypted-message data.");
     }
-    if (!envelope || envelope.v !== 1 || envelope.alg !== "P256-2DH-HKDF-SHA256-AES256GCM") {
-      throw new ProtocolError("Unsupported ciphertext format: this message uses an encryption format this client does not support.");
+    if (envelope?.v !== 2) throw new ProtocolError("Unsupported ciphertext format.");
+    if (!exactKeys(envelope, ["v", "enc", "ct"])
+        || typeof envelope.enc !== "string" || envelope.enc.length !== 88
+        || typeof envelope.ct !== "string" || envelope.ct.length > 4 * Math.ceil((MAX_PAYLOAD_BYTES + 16) / 3)) {
+      throw new ProtocolError("Invalid ciphertext format: malformed envelope fields.");
     }
-    const senderKey = await importPublicKey(sender.public_key);
-    const ephemeralKey = await importPublicKey(envelope.epk);
-    let salt, iv, ciphertext;
+    let enc, ct;
     try {
-      salt = base64ToBytes(envelope.salt);
-      iv = base64ToBytes(envelope.iv);
-      ciphertext = base64ToBytes(envelope.ct);
+      enc = base64ToBytes(envelope.enc);
+      ct = base64ToBytes(envelope.ct);
     } catch {
-      throw new ProtocolError("Invalid ciphertext format: encryption parameters are missing or are not valid base64 data.");
+      throw new ProtocolError("Invalid ciphertext format: invalid base64.");
     }
-    if (salt.length !== 16 || iv.length !== 12 || ciphertext.length < 16) {
-      throw new ProtocolError("Invalid ciphertext format: encryption parameters are missing or have invalid lengths.");
+    if (enc.length !== 65 || enc[0] !== 4 || ct.length < 16 || ct.length > MAX_PAYLOAD_BYTES + 16) {
+      throw new ProtocolError("Invalid ciphertext format: invalid encapsulation or ciphertext length.");
     }
-    const info = envelopeContext(
-      message.chat_id,
-      message.client_message_id,
-      message.sender_public_id,
-      identity.publicId,
-    );
-    const staticSecret = await deriveSharedSecret(identity.privateKey, senderKey);
-    const ephemeralSecret = await deriveSharedSecret(identity.privateKey, ephemeralKey);
-    const combinedSecret = new Uint8Array(staticSecret.length + ephemeralSecret.length);
-    combinedSecret.set(staticSecret);
-    combinedSecret.set(ephemeralSecret, staticSecret.length);
-    staticSecret.fill(0);
-    ephemeralSecret.fill(0);
-    const key = await deriveMessageKey(combinedSecret, salt, info, "decrypt");
+    if (message.sender_public_id !== sender.public_id) throw new ProtocolError("Message sender mismatch.");
+    const info = envelopeContext(message.chat_id, message.client_message_id, sender.public_id, identity.publicId);
+    const recipientKey = await deviceKeyPair(identity);
+    const senderPublicKey = await importPublicKey(sender.public_key);
     let plaintext;
     try {
-      plaintext = await crypto.subtle.decrypt(
-        { name: "AES-GCM", iv, additionalData: info, tagLength: 128 }, key, ciphertext,
-      );
+      plaintext = await suite.open({ recipientKey, senderPublicKey, enc, info }, ct);
     } catch {
-      throw new ProtocolError("This message could not be authenticated or decrypted: its encrypted data or encryption keys do not match.");
+      throw new ProtocolError("This message could not be authenticated or decrypted.");
     }
     try { return decoder.decode(plaintext); } catch { throw payloadError(); }
   }

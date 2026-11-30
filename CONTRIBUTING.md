@@ -7,7 +7,7 @@ Report vulnerabilities privately through [SECURITY.md](SECURITY.md).
 
 ## Development setup
 
-Follow [setup](README.md#setup), use Node.js 22, then:
+Follow [setup](README.md#setup), use Node.js 26, then:
 
 ```sh
 git switch develop
@@ -26,18 +26,15 @@ changed contracts/docs. Dependency/image changes also need `python -m pip check`
 
 ## Application and contract versions
 
-`app/version.py` defines the Sideword application release (currently 0.20.0).
-The backend and bundled browser client share this version and ship in the same image;
-there is no independent web client release. The web/admin headers, health response and
-OpenAPI release field report it. Documentation and repository identity maintenance do
-not require a version bump or a new changelog release section.
+[app/version.py](app/version.py) defines the release shared by the backend and web client.
+Both ship in one image. Documentation-only changes need no version bump.
 
 | Version or revision | Meaning |
 | --- | --- |
 | Application `MAJOR.MINOR.PATCH` | One backend/web application release, tags and changelog |
 | HTTP `/api/v1` | API contract, independent of the application release |
 | WebSocket `sideword.v1` | WebSocket subprotocol; see [API](docs/API.md#receive-messages-and-receipts) |
-| Cryptographic envelope `v: 1` | Encryption format; see [protocol](docs/PROTOCOL.md#wire-representation) |
+| Cryptographic envelope `v: 2` | Encryption format; see [protocol](docs/PROTOCOL.md#wire-representation) |
 | Message payload `v: 1` | Decrypted message format; see [payloads](docs/PROTOCOL.md#application-payload-v1) |
 | Static asset `?v=N` | Cache-busting revision, not SemVer or a client release |
 
@@ -75,5 +72,13 @@ Manual deployment requires promotion/gates from the same run attempt.
 
 Behavior changes need `app/version.py`, a dated [changelog](CHANGELOG.md) entry and
 affected docs. After promotion, [release.yml](.github/workflows/release.yml) publishes
-`vX.Y.Z` from that entry; rerun CI to retry publication. Releases deploy neither backend
-nor Pages. Existing releases/history stay unchanged.
+`vX.Y.Z` from that entry; rerun CI to retry publication. Backend deployment and Pages publication are separate.
+
+## Browser cryptography dependency
+
+The shipped HPKE bundle is built from the locked packages in `scripts/hpke`. To
+reproduce it, run `npm ci --ignore-scripts`, `npm audit` and `npm run build`
+in that directory. Compare the generated file with `app/static/vendor/hpke.js`.
+Serve the tracked file from the application origin. The running messenger needs
+neither npm nor a CDN. Review upstream changes, advisories, notices and the
+independent interoperability tests when updating the lock.

@@ -8,6 +8,7 @@
   <link rel="icon" href="/static/mark.svg?v=1" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=1">
   <script src="/static/appearance.js?v=2"></script>
+  <script src="/static/invite-landing.js?v=1" defer></script>
   <link rel="stylesheet" href="/static/client.css?v=51">
 </head>
 <body class="auth-page">
@@ -19,34 +20,18 @@
     <section class="setup-panel invite-panel" aria-labelledby="invite-heading">
       <p class="eyebrow">Join a conversation</p>
       <h1 id="invite-heading">Sideword invite</h1>
-      {% if status == "active" %}
-        {% if details.is_personal %}
-        <p>This is a <b>personal</b> link for a private 1:1 chat.</p>
-        {% else %}
-        <p>This is a <b>group</b> invite link.</p>
-        {% endif %}
+      <div id="invite-status" role="status">Checking invite…</div>
+      <div id="active-invite" hidden>
+        <p id="invite-type"></p>
         <p>Open it in a compatible Sideword client to activate.</p>
-        {% if details.password_required %}<p>The room also requires a phrase or password. Ask the creator for it separately.</p>{% endif %}
+        <p id="invite-password" hidden>The room also requires a phrase or password. Ask the creator for it separately.</p>
         <p class="muted">Opening this page does not reserve a participant slot.</p>
-        <a class="button primary" href="/client?invite={{ token|urlencode }}">Open web messenger</a>
+      </div>
+      <a id="open-invite" class="button primary" hidden></a>
+      <div id="invite-info" hidden>
         <p class="muted small">Sideword is experimental. Verify peer fingerprints through another trusted channel.</p>
-        <details class="invite-token">
-          <summary>Invite token</summary>
-          <code class="technical-value">{{ token }}</code>
-        </details>
-      {% elif status == "expired" %}
-        <p>This link expired. Ask your administrator for a fresh invite.</p>
-      {% elif status == "closed" %}
-        <p>This conversation is closed. Existing participants keep their saved history; new participants cannot join.</p>
-        <a class="button primary" href="/client?invite={{ token|urlencode }}">Open saved conversation</a>
-      {% elif status == "used" %}
-        <p>This room is sealed. All participant slots are filled.</p>
-        <a class="button primary" href="/client?invite={{ token|urlencode }}">Reconnect from your joined browser</a>
-      {% elif status == "revoked" %}
-        <p>This link was revoked by an administrator.</p>
-      {% else %}
-        <p>This invite token does not exist.</p>
-      {% endif %}
+        <details class="invite-token"><summary>Invite token</summary><code id="invite-value" class="technical-value"></code></details>
+      </div>
       <fieldset class="appearance-controls">
         <legend>Appearance</legend>
         <label><input type="radio" name="appearance" value="light">Light</label>

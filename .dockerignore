@@ -13,3 +13,4 @@ exports
 *.sqlite*
 *.db
 *.log
+**/node_modules

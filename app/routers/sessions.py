@@ -5,14 +5,16 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, SecretStr
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..browser_session import bound_credential, device_cookie, setup_browser_device
 from ..config import get_settings
 from ..db import get_session
 from ..deps import get_current_user, resolve_client_user
+from ..invite_security import require_secure_transport
 from ..message_keys import valid_public_key
 from ..models import ClientSession, Link, RefreshUse, User
 from ..security import create_client_token
@@ -96,8 +98,22 @@ class Refresh(BaseModel):
     next_credential: SecretStr
 
 
+router.add_api_route("/browser-device", setup_browser_device, methods=["POST"])
+
+
+@router.post("/browser-refresh")
+async def refresh_browser(
+    payload: Refresh, request: Request, session: AsyncSession = Depends(get_session),
+):
+    cookie = device_cookie(request)
+    rotation = Refresh(credential=bound_credential(cookie, "session", payload.credential),
+                       next_credential=bound_credential(cookie, "session", payload.next_credential))
+    return await refresh(rotation, request, session)
+
+
 @router.post("/refresh")
-async def refresh(payload: Refresh, session: AsyncSession = Depends(get_session)):
+async def refresh(payload: Refresh, request: Request, session: AsyncSession = Depends(get_session)):
+    require_secure_transport(request, "Session renewal requires HTTPS (or local loopback).")
     old = digest(payload.credential.get_secret_value())
     new = digest(payload.next_credential.get_secret_value())
     if old == new:

@@ -138,7 +138,7 @@ def test_concurrent_refresh_and_revocation_preserve_replay_evidence(room, race):
     ready = Barrier(2)
 
     def attempt(index):
-        with TestClient(create_app()) as worker:
+        with TestClient(create_app(), base_url="https://testserver") as worker:
             ready.wait(timeout=15)
             if race == "revoke" and index == 1:
                 return worker.delete("/api/v1/sessions/" + issued["session_id"],

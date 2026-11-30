@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 from app.config import get_settings
 from app.db import init_db, session_scope
 from app.models import Chat, ChatMember, Link, User
+from scripts.deploy import encrypt_archive
 
 
 def _dt_iso(value):
@@ -25,7 +26,7 @@ def _dt_iso(value):
     return value.isoformat()
 
 
-async def _run(output: Path) -> int:
+async def _run(output: Path, recipient: Path) -> int:
     await init_db()
     async with session_scope() as session:
         users = list((await session.execute(select(User).order_by(User.id.asc()))).scalars())
@@ -44,7 +45,7 @@ async def _run(output: Path) -> int:
 
     chat_index_by_id = {c.id: i for i, c in enumerate(chats)}
     bundle = {
-        "version": 2,
+        "version": 3,
         "generated_at": _dt_iso(datetime.now(timezone.utc)),
         "users": [
             {
@@ -99,8 +100,8 @@ async def _run(output: Path) -> int:
     }
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"wrote {output}")
+    encrypt_archive(json.dumps(bundle, ensure_ascii=False).encode("utf-8"), output, recipient)
+    print("Encrypted configuration export written.")
     return 0
 
 
@@ -108,11 +109,13 @@ def main() -> int:
     settings = get_settings()
     parser = argparse.ArgumentParser(description="Export Sideword configuration as JSON.")
     default_path = settings.exports_path / (
-        f"sideword-config-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.json"
+        f"sideword-config-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.json.cms"
     )
     parser.add_argument("--output", default=str(default_path), help="output file path")
+    parser.add_argument("--recipient", type=Path, required=True,
+                        help="trusted RSA recovery certificate")
     args = parser.parse_args()
-    return asyncio.run(_run(Path(args.output)))
+    return asyncio.run(_run(Path(args.output), args.recipient))
 
 
 if __name__ == "__main__":

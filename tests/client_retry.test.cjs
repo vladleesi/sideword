@@ -6,10 +6,10 @@ const crypto = require('node:crypto').webcrypto;
 
 function client(shared = {}) {
   const element = { addEventListener() {}, classList: { toggle() {} } };
-  const context = vm.createContext({ TextEncoder, TextDecoder, DOMException, AbortController, crypto, btoa,
+  const context = vm.createContext({ TextEncoder, TextDecoder, DOMException, AbortController, crypto, btoa, atob, URLSearchParams,
     document: { querySelector: () => element, addEventListener() {} },
     window: { addEventListener() {}, setTimeout() { return 1; }, clearTimeout() {}, clearInterval() {} }, ...shared });
-  vm.runInContext(fs.readFileSync('app/static/client-protocol.js', 'utf8'), context);
+  require('./load_protocol.cjs')(context);
   vm.runInContext(fs.readFileSync('app/static/client.js', 'utf8')
     .replace(/start\(\)\.catch[^\n]+/, ''), context);
   vm.runInContext('renderMessages = () => {};', context);
@@ -17,6 +17,7 @@ function client(shared = {}) {
 }
 
 function inviteClient() {
+  const inviteHash = value => require('node:crypto').createHash('sha256').update(value.repeat(24)).digest('base64');
   const handlers = new Map();
   const nodes = new Map();
   const run = client({ document: {
@@ -33,12 +34,15 @@ function inviteClient() {
   } });
   run(`
     globalThis.events = [];
+    globalThis.firstInviteHash = "${inviteHash('A')}";
+    globalThis.nextInviteHash = "${inviteHash('B')}";
+    ensureBrowserDevice = async () => {};
     elements.loadingPanel.hidden = false;
     elements.setupPanel.hidden = true;
     elements.clientPanel.hidden = true;
     globalThis.saved = { publicId: 'alice', publicKey: 'device-public-key',
       privateKey: { device: true }, storageKey: { history: true }, token: 'old-access',
-      activeInviteToken: 'A'.repeat(24), activeInviteChatId: 7 };
+      activeInviteToken: firstInviteHash, activeInviteChatId: 7 };
     globalThis.deviceKey = saved.privateKey;
     globalThis.savedStorageKey = saved.storageKey;
     window.isSecureContext = true;
@@ -52,7 +56,15 @@ function inviteClient() {
       constructor() { this.readyState = 0; events.push('socket'); }
       addEventListener() {}
     };
-    readIdentity = async () => saved;
+    readIdentity = async () => {
+      if (saved?.publicKey === 'device-public-key') {
+        const keys = await generateIdentity();
+        Object.assign(saved, { publicKey: keys.publicKey, privateKey: keys.privateKey, storageKey: keys.storageKey });
+        deviceKey = saved.privateKey;
+        savedStorageKey = saved.storageKey;
+      }
+      return saved;
+    };
     writeIdentity = async (value) => { saved = { ...value }; events.push('saved'); };
     loadStoredHistory = async () => { events.push('history-loaded'); };
     clearIdentity = async () => { throw new Error('must not erase device'); };
@@ -76,7 +88,7 @@ function inviteClient() {
           session_expires_at: '2030-01-02T00:00:00Z' };
       }
       if (path === '/api/v1/me') return { user: { public_id: nextPublicId,
-        public_key: 'device-public-key' }, chats: [...(nextPublicId === 'alice'
+        public_key: saved.publicKey }, chats: [...(nextPublicId === 'alice'
           ? [{ id: 7, participants: [] }] : []),
         { id: 8, participants: [] }], send_retry_window_seconds: 3600, receipt_retention_seconds: 86400 };
       if (path === '/api/v1/poll') return { messages: [], read_receipts: [] };
@@ -109,7 +121,7 @@ test('activation 401 clears rejected bearer and preserves device and resume stat
     window.clearTimeout = () => {};
     window.clearInterval = () => {};
   `);
-  const action = 'api("/api/v1/links/activate", { method: "POST", body: "{}" })';
+  const action = 'api("/api/v1/links/browser-activate", { method: "POST", body: "{}" })';
   await assert.rejects(run(action), /server rejected the saved login \(HTTP 401\)/);
   assert.equal(requests[0].headers.get('Authorization'), 'Bearer revoked-access');
   assert.equal(run('saved.token'), null);
@@ -126,7 +138,7 @@ test('activation errors explain HTTP failures without rendering server inputs or
     [410, 'room sealed; reconnect with your saved session', /full or closed to new devices/],
     [409, 'This room has an invalid P-256 participant key. Create a new invite.', /invalid participant encryption key/],
     [429, 'Too many failed attempts. Try again later.', /Password checks.*temporarily blocked/],
-    [422, [{ loc: ['body', 'public_key'], input: privateMarker, msg: privateMarker }], /rejected this device's public encryption key/],
+    [422, [{ loc: ['body', 'hpke_public_key'], input: privateMarker, msg: privateMarker }], /rejected this device's public encryption key/],
     [422, [{ loc: ['body', 'token'], input: privateMarker, msg: privateMarker }], /request fields as invalid/],
     [500, privateMarker, /server error/],
     [400, { input: privateMarker }, /data does not match the chat state/],
@@ -134,7 +146,7 @@ test('activation errors explain HTTP failures without rendering server inputs or
     const run = client({ Headers, fetch: async () => ({ ok: false, status,
       statusText: privateMarker, json: async () => ({ detail }) }) });
     run('identity = null');
-    await assert.rejects(run('api("/api/v1/links/activate", { method: "POST", body: "{}" })'), error => {
+    await assert.rejects(run('api("/api/v1/links/browser-activate", { method: "POST", body: "{}" })'), error => {
       const text = run('errorMessage')(error);
       assert.match(text, /Could not join the room/);
       assert.match(text, new RegExp(`HTTP ${status}`));
@@ -153,7 +165,7 @@ test('network, unreadable responses, and unknown exceptions have safe understand
   ]) {
     const run = client({ Headers, fetch });
     run('identity = null');
-    await assert.rejects(run('api("/api/v1/links/activate")'), error => {
+    await assert.rejects(run('api("/api/v1/links/browser-activate")'), error => {
       const text = run('errorMessage')(error);
       assert.match(text, expected);
       assert.equal(text.includes('synthetic-private-value'), false);
@@ -252,7 +264,7 @@ for (const changedParticipant of [false, true]) {
     assert.equal(run('selectedChatId'), 8);
     assert.equal(run('elements.clientPanel["data-mobile-view"]'), 'conversation');
     assert.equal(run('events.includes("selected:7")'), false);
-    assert.equal(run('saved.activeInviteToken'), 'B'.repeat(24));
+    assert.equal(run('saved.activeInviteToken'), run('nextInviteHash'));
     assert.equal(run('saved.activeInviteChatId'), 8);
     assert.equal(run('saved.privateKey === deviceKey && saved.storageKey === savedStorageKey'), true);
     assert.equal(run('events.includes("history-loaded")'), true);
@@ -268,7 +280,7 @@ test('new invite after revoked login cannot expose old membership and preserves 
     globalThis.persistedHistory = new Map([['history:alice:7', 'encrypted-old-message']]);
     globalThis.admit = api;
     api = async (path, options) => {
-      if (path === '/api/v1/links/activate' && identity.token === 'old-access') {
+      if (path === '/api/v1/links/browser-activate' && identity.token === 'old-access') {
         identity.suspendedToken = identity.token;
         identity.token = null;
         await writeIdentity(identity, true);
@@ -288,7 +300,7 @@ test('new invite after revoked login cannot expose old membership and preserves 
   assert.deepEqual(JSON.parse(run('JSON.stringify(chats.map(chat => chat.id))')), [8]);
   assert.equal(run('saved.privateKey === deviceKey && saved.storageKey === savedStorageKey'), true);
   assert.equal(run('persistedHistory.get("history:alice:7")'), 'encrypted-old-message');
-  assert.equal(run('saved.inviteCredentials["B".repeat(24)] != null'), true);
+  assert.equal(run('saved.inviteCredentials[nextInviteHash] != null'), true);
 });
 
 test('failed invite stays on the form and a retry reuses the saved admission credentials', async () => {
@@ -299,8 +311,8 @@ test('failed invite stays on the form and a retry reuses the saved admission cre
   assert.equal(run('elements.activationError.hidden'), false);
   assert.equal(run('elements.setupPanel.hidden'), false);
   assert.equal(run('elements.clientPanel.hidden'), true);
-  assert.equal(run('saved.activeInviteToken'), 'A'.repeat(24));
-  const credential = run('saved.activationCredentials["B".repeat(24)]');
+  assert.equal(run('saved.activeInviteToken'), run('firstInviteHash'));
+  const credential = run('saved.activationCredentials[nextInviteHash]');
   assert.equal(run('events.includes("url-cleared") || events.includes("socket")'), false);
   run('failActivation = false;');
   await submit();
@@ -309,7 +321,7 @@ test('failed invite stays on the form and a retry reuses the saved admission cre
   const requests = JSON.parse(run('JSON.stringify(activationRequests)'));
   assert.equal(requests.length, 2);
   for (const request of requests) {
-    assert.equal(request.path, '/api/v1/links/activate');
+    assert.equal(request.path, '/api/v1/links/browser-activate');
     assert.equal(request.method, 'POST');
     assert.equal(request.path.includes('B'.repeat(24)), false);
     assert.equal(JSON.parse(request.body).token, 'B'.repeat(24));
@@ -331,7 +343,7 @@ test('unrestorable device storage blocks fresh invite admission and leaves retry
   assert.match(run('elements.activationError.textContent'), /could not read your saved chat keys/);
   assert.equal(run('saved.publicId'), null);
   assert.equal(run('saved.token'), null);
-  assert.ok(run('saved.activationCredentials["B".repeat(24)]'));
+  assert.ok(run('saved.activationCredentials[nextInviteHash]'));
   assert.equal(run('events.includes("socket") || events.includes("url-cleared")'), false);
   // The same device and admission proposals can continue if storage becomes usable.
   run('readIdentity = async () => saved;');
@@ -350,6 +362,15 @@ test('unreadable saved storage leaves a persistent startup error without reconne
   assert.equal(run('elements.clientPanel.hidden'), true);
   assert.equal(run('elements.loadingPanel.hidden'), true);
   assert.deepEqual(Array.from(run('events')), []);
+});
+
+test('startup removes the invite from history even if device storage is unreadable', async () => {
+  const { run } = inviteClient();
+  run(`window.location.hash = '#invite=synthetic';
+    readIdentity = async () => { throw new DeviceStorageError(); };`);
+  await run('start().catch(showStartupError)');
+  assert.deepEqual(Array.from(run('events')), ['url-cleared']);
+  assert.match(run('elements.activationError.textContent'), /Keep existing device data/);
 });
 
 for (const failed of [false, true]) {
@@ -517,7 +538,7 @@ test('retired sessions pause without migration requests or losing saved device k
   await assert.rejects(run('ensureFreshSession()'), /missing its refresh credential/);
   assert.equal(requests, 0);
   assert.equal(saved.token, null);
-  assert.equal(saved.suspendedToken, 'retired-access');
+  assert.equal(saved.suspendedToken, true);
   assert.deepEqual(saved.privateKey, { device: true });
   assert.deepEqual(saved.storageKey, { history: true });
   assert.deepEqual(saved.activationCredentials, { invite: 'saved-resume' });

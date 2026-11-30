@@ -1,14 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
 const { client } = require('./client_dom.cjs');
 
 function protocolModule() {
   const context = vm.createContext({ TextEncoder, TextDecoder, DOMException, crypto: webcrypto, btoa, atob, URL });
-  vm.runInContext(fs.readFileSync('app/static/client-protocol.js', 'utf8'), context);
-  return vm.runInContext('SidewordProtocol', context);
+  return require('./load_protocol.cjs')(context);
 }
 const protocol = protocolModule();
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -20,10 +18,11 @@ test('reply references are optional, strictly bounded and only allowed on text a
   assert.deepEqual(plain(protocol.fileReference('a.txt', 'text/plain', 3, 'm2.media', '', reply('p', 'm', null))).reply,
     reply('p', 'm', null));
   assert.equal(protocol.validatePayload({ v: 1, type: 'text', text: 'x', reply: { ...valid, excerpt: 'x'.repeat(200) } }).reply.excerpt.length, 200);
+  assert.equal(protocol.textPayload('x', null, reply('p', 'm', 'a🌍b')).reply.excerpt, 'a🌍b');
   for (const bad of [
     { ...valid, excerpt: 'x'.repeat(201) }, { ...valid, excerpt: '' }, { ...valid, excerpt: ' padded' },
     { ...valid, excerpt: 'line\nbreak' }, { ...valid, excerpt: 'a\u202Eb' }, { ...valid, excerpt: 'a\u2066b' },
-    { ...valid, excerpt: '\uD83D' }, { ...valid, excerpt: 7 }, { ...valid, author: '' }, { ...valid, author: 'a:b' },
+    { ...valid, excerpt: '\uD83D' }, { ...valid, excerpt: 'x\uDC00' }, { ...valid, excerpt: 7 }, { ...valid, author: '' }, { ...valid, author: 'a:b' },
     { ...valid, target: 'x'.repeat(65) }, { ...valid, target: '../m' }, { ...valid, reply: valid },
     { author: 'a', target: 'b' }, null, 'm-1', [valid],
   ]) {
@@ -43,7 +42,7 @@ test('reply references and quotes travel only inside the authenticated envelope'
   const identity = async publicId => {
     const pair = await webcrypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
     const raw = new Uint8Array(await webcrypto.subtle.exportKey('raw', pair.publicKey));
-    return { publicId, privateKey: pair.privateKey, public_id: publicId, public_key: protocol.bytesToBase64(raw) };
+    return { publicId, publicKey: protocol.bytesToBase64(raw), privateKey: pair.privateKey, public_id: publicId, public_key: protocol.bytesToBase64(raw) };
   };
   const alice = await identity('alice'), bob = await identity('bob');
   const payload = protocol.textPayload('agreed', null, reply('bob', 'original-message', 'Shall we meet at noon?'));

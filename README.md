@@ -12,55 +12,18 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square" alt="License: MIT"></a>
 </p>
 
-Sideword is a self-hosted, end-to-end encrypted messenger for private conversations.
-It includes a browser-based messenger, an administrative interface and a FastAPI/SQLite
-backend in one application.
+Sideword is a self-hosted, end-to-end encrypted messenger for individual and group chats.
+An administrator shares an invite, and participants join in their browser. The web client,
+admin interface and FastAPI/SQLite relay ship together.
 
-Read the [security limits](SECURITY.md) before using Sideword for sensitive conversations.
+Send text, replies, reactions and files up to 1 MiB (less in large groups). The browser
+saves encrypted history and retries interrupted sends. WebSocket delivery falls back
+to HTTP polling. Optional [link previews](docs/UPGRADING.md#link-preview-service)
+disclose the sender’s requested URL to the relay and fetcher.
 
-## Overview
-
-An administrator creates a personal or group chat and shares invite links. Participants
-open the bundled web app, join with a browser-local identity and exchange encrypted
-messages and files. No separate client build or installation is required.
-
-## Features
-
-- Invite-only individual and group conversations, with per-chat display names.
-- Expiring invites, optional room passwords and administrative chat/access controls.
-- Client-side encryption for text, replies, reactions, attachments, filenames and file types.
-- Attachments up to 1 MiB, with local image previews and explicit downloads;
-  [group size and media limits](docs/PROTOCOL.md#independent-media-delivery) apply.
-- Real-time WebSocket delivery with HTTP polling fallback, delivery/viewing status
-  and optional participant presence.
-- Renewable sessions, encrypted browser-local history and persistent send retries.
-- Clickable links and optional sender-made encrypted link previews when the separate
-  [preview service](docs/UPGRADING.md#link-preview-service) is configured.
-- A bundled admin UI, Docker tooling and documented HTTP/WebSocket interfaces.
-
-## Privacy and security
-
-The web app encrypts message content locally and creates a separate envelope for each
-recipient. The server temporarily stores and relays ciphertext; each recipient's copy is
-deleted after its durable acknowledgement or expiry (seven days by default).
-Server deletion cannot erase recipients' local history or downloaded files, and physical
-erasure from storage, snapshots or backups is not guaranteed.
-
-The server sees identities, memberships, routing, timing, sizes and confirmations.
-Optional link-preview requests also disclose the sender's requested URL, including
-unsent drafts, to the relay and fetcher. Invite admission and authenticated sessions
-control access; they do not verify who a peer is. Compare peer key fingerprints through
-another trusted channel. First-use pins cannot authenticate initial key substitution
-or malicious code served by the host.
-
-Browser keys are non-exportable and local history is encrypted, but same-origin code
-and device compromise remain risks. Use a dedicated, trusted browser origin. Different
-origins, profiles and devices have independent identities: keys and history do not sync.
-Clearing browser storage can permanently lose them. The protocol has no recipient
-forward secrecy or post-compromise recovery.
-
-See the [security policy](SECURITY.md), [security review](docs/SECURITY_REVIEW.md),
-[device lifecycle](docs/SESSION_LIFECYCLE.md) and [recovery guide](docs/UPGRADING.md).
+Compare peer fingerprints through a trusted channel. A stolen recipient key can expose
+recorded traffic. Browser keys and history are device-local, and clearing site storage
+can permanently lose them. [Security review](docs/SECURITY_REVIEW.md)
 
 ## Getting started
 
@@ -90,9 +53,7 @@ docker compose up -d --build
 ```
 
 Loopback **8000** includes administration. Data uses the `sideword-data` volume;
-exports use `./exports`. `docker compose down -v` deletes data. Existing installations
-must preserve their paths and Compose project identity; see
-[repository rename compatibility](docs/UPGRADING.md#repository-identity-and-integrations).
+exports use `./exports`. `docker compose down -v` deletes data. Keep the same Compose project name and volume when upgrading.
 
 ### Run locally
 
@@ -126,18 +87,6 @@ Increasing pre-1.0 application versions resets all server state in Actions deplo
 same-version redeployments preserve it. Browser-local keys/history remain. Use matching
 server/client assets and read the [upgrade and recovery rules](docs/UPGRADING.md#upgrade)
 before changing versions.
-
-## Architecture
-
-The bundled web messenger performs encryption, peer key checks and local persistence.
-The FastAPI backend authenticates sessions, enforces chat membership and relays encrypted
-messages over WebSocket or HTTP, using SQLite for configuration, delivery queues and
-bounded retry/status metadata. The admin interface manages chats, invites and users.
-An optional isolated service fetches sender-requested link previews.
-
-The backend and bundled web client ship in one image with one application release
-version. API, WebSocket, encryption, payload and asset revisions have separate meanings;
-see [versioning](CONTRIBUTING.md#application-and-contract-versions).
 
 ## Documentation
 

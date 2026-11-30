@@ -16,8 +16,8 @@ class PublicListener:
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
         allowed = (
-            path in ("/client", "/ws", "/health")
-            or path.startswith(("/api/v1/", "/l/", "/static/"))
+            path in ("/client", "/ws", "/health", "/l")
+            or path.startswith(("/api/v1/", "/static/"))
         )
         if not allowed:
             if scope["type"] == "websocket":
@@ -30,7 +30,7 @@ class PublicListener:
 
 async def main():
     app = create_app()
-    # Invite paths contain credentials.
+    # Keep request targets and participant metadata out of access logs.
     # Uvicorn also logs WS URLs at INFO on uvicorn.error, independently of its
     # access_log option. Preserve warnings/errors and application error logging.
     local = uvicorn.Server(uvicorn.Config(

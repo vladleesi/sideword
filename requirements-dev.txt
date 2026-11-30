@@ -6,3 +6,5 @@ pytest>=9.1.1,<10
 ruff>=0.17.1,<1
 pip-audit>=2.10.1,<3
 pip>=26.2.2,<27
+# Independent RFC 9180 implementation for interoperability tests.
+pycryptodomex==3.24.2

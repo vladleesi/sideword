@@ -343,6 +343,9 @@
       if (record.settled && active.delete(record.host)) onAvailable();
     }
     function clear() { for (const record of active.values()) release(record); }
+    function cancelPending() {
+      for (const record of active.values()) if (!record.settled) release(record);
+    }
     // onOpen, when supplied, wraps each decoded image in a keyboard-accessible button.
     function attach(host, bytesProvider, mime, onOpen) {
       if (controls.has(host)) return controls.get(host);
@@ -422,7 +425,7 @@
       controls.set(host, dispose);
       return dispose;
     }
-    return Object.freeze({ attach, clear });
+    return Object.freeze({ attach, clear, cancelPending });
   }
   globalThis.SidewordMedia = Object.freeze({ inspect: (bytes, mime) => inspect(bytes, mime), createManager,
     previewBlob, decodedMatches, sourceDimensions, reduceImage, TYPES: Object.freeze([...TYPES]),

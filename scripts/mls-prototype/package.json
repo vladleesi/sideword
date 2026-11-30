@@ -1,0 +1,13 @@
+{
+  "name": "sideword-mls-experiment",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test experiment.test.js"
+  },
+  "dependencies": {
+    "ts-mls": "1.6.4",
+    "@noble/curves": "2.0.1",
+    "@noble/hashes": "2.3.0"
+  }
+}

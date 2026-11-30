@@ -2,77 +2,75 @@
 
 [Setup](../README.md#setup) · [Changelog](../CHANGELOG.md) · [Security](SECURITY_REVIEW.md)
 
-## Backups
-
-```sh
-python -m scripts.deploy backup --source data/sideword.sqlite3 --destination backup.sqlite3
-```
-
-Creates a new private file with configuration, credentials and retry/ACK metadata,
-but no queued content or deleted free pages. Non-reset deployment backups use the same command.
-Protect/encrypt backups and set retention: they still contain secrets. Configuration
-exports are unencrypted and omit both sessions and delivery evidence. Neither includes
-browser keys/history. Ordinary restarts retain pending content; backup restores do not.
-
-Exclude live database/journals from volume snapshots and backup agents if content must
-not be retained there. Existing copies are not retroactively scrubbed. Application deletion
-cannot guarantee physical erasure from SSDs, old backups, snapshots or host memory.
-
 ## Upgrade
 
-0.25.0 adds an optional encrypted reply field to text and file messages; clients before
-0.25.0 keep replies queued without acknowledging or showing them until reloaded with
-matching assets. See [replies](PROTOCOL.md#replies).
+**Upgrading to 0.26.0 from an older release requires a fresh database, new invites
+and matching client assets.** Only configuration bundle v3 is accepted. HPKE
+uses a new browser store. Earlier history stays in the old store and pending
+v1 messages cannot be delivered. Keep the old database and matching application
+offline if you need that state.
 
-0.24.0 adds encrypted reaction messages; clients before 0.24.0 keep them queued without
-acknowledging them until reloaded with matching assets. See [reactions](PROTOCOL.md#reactions).
+| Deployment | Server state |
+| --- | --- |
+| Actions upgrade to a higher pre-1.0 version | Resets all users, memberships, invites, queues, sessions, delivery evidence and admin accounts. Recreate admins and issue new invites. |
+| Same-version redeploy | Preserves the database and creates an encrypted logical backup during replacement. |
+| Stable release (1.0+) | Preserves data and rejects incompatible schemas. Downgrades are blocked. |
+| Manual pre-1.0 upgrade | Stop writers and select fresh persistent storage. SQLite 3.35+ is required and startup rejects WAL. |
 
-0.21.0 adds an encrypted link-preview follow-up message; 0.20.0 clients keep those messages
-queued until reloaded with matching assets.
+Keep the Compose project name, volume, database path and secrets consistent. Stop
+external writers. The deployer keeps the original database and image recoverable
+until health, image and public-route isolation checks pass. Successful reset removes
+the original files and inventoried backups. Manage external copies separately.
 
-0.20.0 adds an optional encrypted link-preview field to text messages. Clients before 0.20.0
-reject those messages, which stay queued until the client is reloaded with matching assets.
+If verification fails, preserve recovery records and files. Retry the same deployment
+to restore the previous state or finish verified cleanup. Uncertain recovery leaves
+the service offline. A non-reset activation failure retains the backup and previous
+image. Inspect unversioned data or a missing rollback image before proceeding.
+Browser-local state survives relay resets. Never replay an old outbox into a recreated room.
 
-0.17.0 adds a detached media queue channel. Use matching server/client assets and a fresh
-pre-release database; no schema or inline-attachment wire migration is provided. Text/card
-ACKs and media ACKs are independent; see [media delivery](PROTOCOL.md#independent-media-delivery).
+## Backups
 
-Actions deployments reset **all server-side state** when upgrading between different
-`0.x.y` versions, even with compatible schemas: users, chats, invitations, sessions,
-pending messages, delivery metadata and administrative records. No data is migrated.
-Same-version retries preserve data. Releases `1.0.0+` preserve data and reject incompatible
-schemas; no migration strategy exists. Downgrades are blocked.
+Use OpenSSL 3+ and Python 3.11+ with SQLite serialization. Generate a passphrase-protected
+RSA recovery key (3072 bits or more) offline. Keep a tested second offline copy.
+Verify the public certificate fingerprint separately, then install it as
+`backup-recipient.pem` beside the host Compose file. Only the deployer should be
+able to change it. Same-version deployments require it before stopping the service.
 
-The deployer preserves configuration, secrets, volumes and networking. It locks deployment,
-stops database writers and initializes private fresh state on persistent storage. The original
-SQLite files remain recoverable until image, Docker/listener health and public HTTP/WS
-isolation checks pass. Success deletes those files and inventoried deployment backups.
-Uninventoried backups, exports and external copies need separate [retention](#backups).
+```sh
+# On the offline recovery machine. OpenSSL prompts for a private-key passphrase.
+openssl req -x509 -newkey rsa:3072 -sha256 -days 3650 -subj /CN=Sideword-recovery -keyout recovery-key.pem -out backup-recipient.pem
+openssl x509 -in backup-recipient.pem -noout -fingerprint -sha256
 
-Failed replacements restore the prior database/image where possible. Retries recover
-interrupted work or finish verified cleanup without another reset. Recovery uncertainty
-leaves the service offline; cleanup errors retain the verified backend. Never delete recovery
-records/copies to force a retry. Failed attempts may extend queued-content retention.
-Non-reset activation failures leave the service offline with its logical backup/image retained.
+# On the backup host
+python -m scripts.deploy backup --source data/sideword.sqlite3 --recipient backup-recipient.pem --destination backup.sqlite3.cms
+python -m scripts.export_config --recipient backup-recipient.pem --output configuration.json.cms
+```
 
-Keep configuration and database paths/mounts unchanged during recovery. Stop external
-host-side writers/tools; other container writers are rejected. Unversioned data or a missing
-rollback image requires operator review. Inherit the image's Python health probe.
+| Copy | Contents |
+| --- | --- |
+| Encrypted SQLite backup | Configuration, credentials and retry/ACK evidence. Queued content and deleted free pages are omitted. Allow RAM for the logical image. |
+| Encrypted CLI export | Configuration JSON without sessions or delivery evidence. Decrypt offline before importing. |
+| Admin **Download JSON** | Plaintext configuration including invite credentials. Protect and remove the download after use. |
 
-Server resets **leave browser-local keys, histories, pins and outboxes intact**. Use matching
-client assets, recreate administrators through bootstrap credentials or local
-`scripts.create_admin`, and issue new invitations: old sessions/invites no longer work.
-Reconnect deliberately; old history/outboxes must not be assumed to belong to recreated chats.
-
-Outside the Actions deployer, stop writers and select fresh persistent state manually for
-new pre-1.0 versions. Review [.env.example](../.env.example) without replacing secrets.
-SQLite 3.35+ is required; startup rejects WAL. Releases deploy neither backend nor Pages.
+The CLI writes new CMS archives using AES-256-GCM and RSA-OAEP/SHA-256. Anyone
+with the public certificate can create an archive. Track its provenance separately.
+Retain old recovery keys for their archives and test a restore when rotating keys.
+Exclude live SQLite files and journals from snapshot jobs if queued content must
+not survive there. Browser history and existing external copies have separate retention.
 
 ## Restore safely
 
+In a new private offline directory, decrypt to a temporary file. OpenSSL may write
+plaintext before it verifies the tag. Use the output only on success and discard a
+partial file on failure.
+
+```sh
+(umask 077 && openssl cms -decrypt -binary -inform DER -in backup.sqlite3.cms -recip backup-recipient.pem -inkey recovery-key.pem -out restore.tmp && mv restore.tmp restored.sqlite3)
+```
+
 Snapshots can revive revoked credentials and undo later policy changes:
 
-1. Stop writers; restore matching code/assets/data with external access blocked.
+1. Stop writers and block external access. Check SQLite integrity and restore matching code, assets and data.
 2. Rotate `SIDEWORD_SECRET_KEY` on every worker.
 3. In one transaction delete `refresh_uses`, then `client_sessions`, then `admin_sessions`.
 4. Reapply invite revocations, closures, deactivations and password resets made since backup.
@@ -142,43 +140,3 @@ query-string cache keys and `public, max-age=3600, must-revalidate`. Deploy temp
 together and advance revisions; old revision URLs serve current files. Purge reused revisions
 on rollback. Keep client/invite/API/admin/redirect/error responses `no-store`, uncompressed,
 and preserve WS/private buffering rules. Verify proxy/CDN behavior after deployment.
-
-## Repository identity and integrations
-
-The source repository is [vladleesi/sideword](https://github.com/vladleesi/sideword).
-Existing clones can update their remote without renaming their checkout directory:
-
-```sh
-git remote set-url origin https://github.com/vladleesi/sideword.git
-# For an existing SSH remote, use git@github.com:vladleesi/sideword.git instead.
-```
-
-Repository branding does not rename operational resources. Preserve existing checkout
-and deployment directories, Compose project names/networks, the `sideword` service,
-`sideword-chat-server` container/image tag, `sideword-data` volume, database mounts,
-`SIDEWORD_` settings and browser storage identifiers. Changing a checkout directory can
-change Compose's default project name; keep the existing project identity for existing
-installations. A repository rename alone requires no database reset or service restart.
-
-Actions derives API/release/artifact lookups from `github.repository` or
-`GITHUB_REPOSITORY`. Promotion remains exact-commit `develop` → `main`; backend
-activation and the Pages workflow remain manual. Existing Pages settings can also
-publish directly from `main:/docs`; check the repository's actual Pages source before
-assuming publication requires a workflow dispatch.
-
-Before the next manual deployment, verify external integrations against the renamed
-repository: Google Workload Identity provider attribute conditions/mappings, service
-account IAM bindings and any GitHub OIDC `sub` allowlists may match the repository name.
-Use `repo:vladleesi/sideword:ref:refs/heads/main` where a default branch subject was
-previously bound to the old name; environment/custom subjects differ. Preserve existing
-provider, service account, registry, VM and secret resources. Check GitHub App/Renovate
-access and external webhooks/consumers separately. Local workflow review cannot verify
-cloud IAM policies or third-party configuration; do not dispatch a deployment merely
-to test a rename.
-
-Pages project paths follow the repository name. The site's canonical URL is
-`https://vladleesi.dev/sideword/`, under the existing account domain; the repository has
-no separate custom domain. Preserve Pages source/domain settings, verify HTTPS and the
-new path, and update the homepage, canonical/social URLs, sitemap and robots together.
-Do not rely on the former project-site path redirecting. Publishing revised site content
-requires it to reach the configured Pages source or an authorized Pages deployment.

@@ -9,8 +9,7 @@ const THUMBS = '\u{1F44D}', HEART = '❤️', JOY = '\u{1F602}', THINK = '\u{1F9
 
 function protocolModule() {
   const context = vm.createContext({ TextEncoder, TextDecoder, DOMException, crypto: webcrypto, btoa, atob });
-  vm.runInContext(fs.readFileSync('app/static/client-protocol.js', 'utf8'), context);
-  return vm.runInContext('SidewordProtocol', context);
+  return require('./load_protocol.cjs')(context);
 }
 const protocol = protocolModule();
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -47,7 +46,7 @@ test('reaction contents and targets exist only inside the authenticated per-reci
   const identity = async publicId => {
     const pair = await webcrypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
     const raw = new Uint8Array(await webcrypto.subtle.exportKey('raw', pair.publicKey));
-    return { publicId, privateKey: pair.privateKey, public_id: publicId, public_key: protocol.bytesToBase64(raw) };
+    return { publicId, publicKey: protocol.bytesToBase64(raw), privateKey: pair.privateKey, public_id: publicId, public_key: protocol.bytesToBase64(raw) };
   };
   const alice = await identity('alice'), bob = await identity('bob'), mallory = await identity('mallory');
   const plaintext = protocol.encodePayload(protocol.reactionPayload('bob', 'target-message', HEART, 3));

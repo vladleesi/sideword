@@ -33,8 +33,8 @@ class Base64Field(str):
 class LinkActivateRequest(BaseModel):
     token: SecretStr = Field(..., min_length=1, max_length=128,
                              description="Invite admission secret; never log request bodies.")
-    public_key: str = Field(..., max_length=88,
-                            description="Base64 uncompressed P-256 public point (65 bytes).")
+    hpke_public_key: str = Field(..., max_length=88,
+                                 description="Base64 uncompressed P-256 public point (65 bytes).")
     display_name: str | None = Field(default=None, max_length=64)
     password: SecretStr | None = None
     resume_credential: SecretStr | None = None
@@ -45,7 +45,7 @@ class LinkActivateRequest(BaseModel):
     def _normalize_display_name(cls, value: str | None) -> str | None:
         return (value.strip() or None) if value is not None else None
 
-    @field_validator("public_key")
+    @field_validator("hpke_public_key")
     @classmethod
     def _check_public_key(cls, value: str) -> str:
         data = _decode_b64(value)

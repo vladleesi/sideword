@@ -100,7 +100,7 @@ def test_content_expiry_is_fixed_and_expired_content_is_not_delivered(room, monk
     assert poll(client, users[1])["messages"] == []
 
 
-def test_restart_preserves_pending_content_and_backup_excludes_it(room, tmp_path):
+def test_restart_preserves_pending_content_and_backup_excludes_it(room, tmp_path, recovery):
     client, users = room()
     marker = b'synthetic-backup-exclusion-evidence-' * 3000
     assert upload_marker(client, users, marker).status_code == 200
@@ -108,10 +108,10 @@ def test_restart_preserves_pending_content_and_backup_excludes_it(room, tmp_path
     asyncio.run(engine.dispose())
     assert poll(client, users[1])["messages"] == before
     destination = tmp_path / 'metadata.sqlite3'
-    backup_database(Path(get_settings().db_path), destination)
+    backup_database(Path(get_settings().db_path), destination, recovery.certificate)
     assert marker[:128] not in destination.read_bytes()
     assert destination.stat().st_mode & 0o777 == 0o600
-    with sqlite3.connect(destination) as backup:
+    with recovery.database(destination) as backup:
         assert backup.execute('SELECT COUNT(*) FROM pending_messages').fetchone() == (0,)
         assert backup.execute('SELECT COUNT(*) FROM users').fetchone()[0] > 0
         assert backup.execute('SELECT COUNT(*) FROM send_records').fetchone()[0] > 0
@@ -119,7 +119,7 @@ def test_restart_preserves_pending_content_and_backup_excludes_it(room, tmp_path
     assert poll(client, users[1])["messages"] == before
 
 
-def test_logical_backup_does_not_copy_deleted_free_pages_or_overwrite_existing_files(tmp_path):
+def test_backup_omits_free_pages_and_preserves_existing_files(tmp_path, recovery):
     source, target = tmp_path / 'source.sqlite3', tmp_path / 'backup.sqlite3'
     live = b'synthetic-live-queue-marker' * 3000
     deleted = b'synthetic-deleted-queue-marker' * 3000
@@ -132,13 +132,15 @@ def test_logical_backup_does_not_copy_deleted_free_pages_or_overwrite_existing_f
         conn.commit()
         conn.execute('DELETE FROM pending_messages WHERE ciphertext=?', (deleted,))
     assert deleted[:128] in source.read_bytes()
-    backup_database(source, target)
-    assert live[:128] not in target.read_bytes() and deleted[:128] not in target.read_bytes()
-    with sqlite3.connect(target) as conn:
+    backup_database(source, target, recovery.certificate)
+    restored = recovery.decrypt(target)
+    assert live[:128] not in restored and deleted[:128] not in restored
+    assert b"SQLite format" not in target.read_bytes()
+    with recovery.database(target) as conn:
         assert conn.execute('SELECT * FROM accounts').fetchall() == [(1, "synthetic 'quoted' user")]
     before = target.read_bytes()
     with pytest.raises(FileExistsError):
-        backup_database(source, target)
+        backup_database(source, target, recovery.certificate)
     assert target.read_bytes() == before
 
 
@@ -179,3 +181,23 @@ def test_wal_mode_is_rejected_without_converting_existing_storage(tmp_path):
     with sqlite3.connect(database) as conn:
         assert conn.execute('PRAGMA journal_mode').fetchone() == ('wal',)
         assert conn.execute('SELECT value FROM synthetic').fetchone() == ('keep',)
+
+
+def test_archive_tampering_is_detected_and_plaintext_is_never_published(tmp_path, recovery):
+    import subprocess
+
+    from scripts.deploy import DeploymentError, encrypt_archive
+
+    data = b"synthetic private metadata" * 10
+    target = tmp_path / "config.cms"
+    with pytest.raises(DeploymentError):
+        encrypt_archive(data, target, tmp_path / "missing.pem")
+    assert not target.exists()
+    encrypt_archive(data, target, recovery.certificate)
+    assert data not in target.read_bytes()
+    assert recovery.decrypt(target) == data
+    envelope = bytearray(target.read_bytes())
+    envelope[-1] ^= 1
+    target.write_bytes(envelope)
+    with pytest.raises(subprocess.CalledProcessError):
+        recovery.decrypt(target)

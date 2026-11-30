@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.26.0 — 2026-11-29
+
+### Backend
+
+- Update FastAPI, Uvicorn and the Alpine Python runtime, and remove the unused itsdangerous dependency. Verify with Node 26 and refresh the CodeQL and Trivy scanners.
+- Bind browser admission and refresh handles to an HttpOnly device cookie. Encrypt managed backups and CLI exports to an offline recovery recipient.
+- Require the HPKE admission key, a fresh server database and configuration bundle v3 to prevent mixed-protocol rooms.
+- Require an OpenTelemetry API version with the trace-context parsing fix for CVE-2026-126360.
+
+### Web
+
+- Focus the message field after attaching a file and require explicit Send file activation for attachments without text.
+- Keep decoded chat images and the reading position stable when switching browser tabs.
+- Keep invite secrets in URL fragments and access tokens in tab memory while preserving saved-device recovery.
+- Replace the custom envelope with RFC 9180 authenticated HPKE for messages and detached media, using non-exportable P-256 device and ephemeral keys. Rejoin with new invites and compare fresh fingerprints after the cutover.
+- Restore protocol script compatibility with Safari 15.4–16.3, reject malformed encrypted envelopes before key agreement, and remove invite URLs before startup storage checks.
+- Preserve unreadable device records and prevent competing tabs from replacing a newly saved device key.
+
 ## 0.25.0 — 2026-11-03
 
 ### Web

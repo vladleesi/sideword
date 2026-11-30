@@ -60,7 +60,9 @@ def vm_config(monkeypatch):
 
 
 @pytest.fixture
-def host(monkeypatch, candidate, tmp_path):
+def host(monkeypatch, candidate, tmp_path, recovery):
+    recipient = candidate.compose.parent / "backup-recipient.pem"
+    recipient.write_bytes(recovery.certificate.read_bytes())
     if sys.platform == "win32":
         pytest.skip("The host deployment target requires Unix file locking.")
     database = tmp_path / "data" / "sideword.sqlite3"
@@ -333,14 +335,14 @@ def test_database_requires_persistent_mount_and_rejects_traversal(host):
         deploy.database_path(container)
 
 
-def test_host_backup_precedes_activation_and_preserves_configuration(candidate, host, capsys):
+def test_host_backup_precedes_activation_and_preserves_config(candidate, host, capsys, recovery):
     commands, state, _ = host
     original = candidate.compose.read_bytes()
     deploy.deploy_host(candidate)
-    backups = list((candidate.compose.parent / "deployment-backups").glob("*.sqlite3"))
+    backups = list((candidate.compose.parent / "deployment-backups").glob("*.sqlite3.cms"))
     assert len(backups) == 1
     assert backups[0].stat().st_mode & 0o777 == 0o600
-    with sqlite3.connect(backups[0]) as connection:
+    with recovery.database(backups[0]) as connection:
         assert connection.execute("SELECT body FROM messages").fetchone() == (
             "synthetic retained message",
         )
@@ -393,7 +395,7 @@ def test_incompatible_schema_never_stops_backend_or_changes_database(candidate, 
         deploy.deploy_host(candidate)
     assert state["database"].read_bytes() == original
     assert not any("stop" in command or "up" in command for command in commands)
-    assert not list((candidate.compose.parent / "deployment-backups").glob("*.sqlite3"))
+    assert not list((candidate.compose.parent / "deployment-backups").glob("*.sqlite3.cms"))
 
 
 @pytest.mark.parametrize("incompatible", [False, True])
@@ -412,7 +414,7 @@ def test_prerelease_upgrade_resets_compatible_and_incompatible_databases(
         )
     assert not (candidate.compose.parent / "database-deployment.json").exists()
     assert not list((state["database"].parent / ".sideword-database-recovery").iterdir())
-    assert not list((candidate.compose.parent / "deployment-backups").glob("*.sqlite3"))
+    assert not list((candidate.compose.parent / "deployment-backups").glob("*.sqlite3.cms"))
     initializer = next(command for command in commands if "--mount" in command)
     assert "--network" in initializer and "--read-only" in initializer
     assert str(state["database"].parent) in initializer[initializer.index("--mount") + 1]
@@ -550,7 +552,7 @@ def test_successful_replacement_cleans_only_registered_backups(candidate, host):
     _, state, _ = host
     deploy.deploy_host(candidate)  # This same-version deployment registers a logical backup.
     backups = candidate.compose.parent / "deployment-backups"
-    owned = list(backups.glob("*.sqlite3"))
+    owned = list(backups.glob("*.sqlite3.cms"))
     owned_family = [path for path in backups.iterdir() if path.name != "managed.json"]
     assert owned
     unrelated = backups / "unrelated.sqlite3"
@@ -805,7 +807,7 @@ def test_managed_backup_symlink_is_never_deleted(candidate, host, tmp_path):
     _, state, _ = host
     deploy.deploy_host(candidate)
     directory = candidate.compose.parent / "deployment-backups"
-    backup = next(directory.glob("*.sqlite3"))
+    backup = next(directory.glob("*.sqlite3.cms"))
     unrelated = tmp_path / "unrelated-data"
     unrelated.write_bytes(b"synthetic unrelated")
     backup.unlink()
@@ -1105,7 +1107,7 @@ def test_backup_failure_restarts_previous_image_without_starting_new_code(
 
 
 def test_failed_verification_preserves_new_data_backup_and_previous_image(
-    candidate, host, monkeypatch
+    candidate, host, monkeypatch, recovery
 ):
     commands, state, _ = host
     original_run = deploy.run
@@ -1126,7 +1128,7 @@ def test_failed_verification_preserves_new_data_backup_and_previous_image(
         deploy.deploy_host(candidate)
     assert not state["active"]
     assert sum("stop" in command for command in commands) == 2
-    assert list((candidate.compose.parent / "deployment-backups").glob("*.sqlite3"))
+    assert list((candidate.compose.parent / "deployment-backups").glob("*.sqlite3.cms"))
     assert any(
         command[:4] == ["docker", "image", "tag", PREVIOUS]
         and command[4].startswith("sideword-rollback:")
@@ -1135,8 +1137,8 @@ def test_failed_verification_preserves_new_data_backup_and_previous_image(
     assert ["docker", "image", "tag", PREVIOUS, "sideword:private"] not in commands
     with sqlite3.connect(state["database"]) as connection:
         assert connection.execute("SELECT COUNT(*) FROM messages").fetchone() == (2,)
-    backup = next((candidate.compose.parent / "deployment-backups").glob("*.sqlite3"))
-    with sqlite3.connect(backup) as connection:
+    backup = next((candidate.compose.parent / "deployment-backups").glob("*.sqlite3.cms"))
+    with recovery.database(backup) as connection:
         assert connection.execute("SELECT COUNT(*) FROM messages").fetchone() == (1,)
 
 
@@ -1152,7 +1154,7 @@ def test_failed_private_route_check_stops_candidate_without_downgrade(candidate,
     assert not state["active"]
     assert sum("stop" in command for command in commands) == 2
     assert ["docker", "image", "tag", PREVIOUS, "sideword:private"] not in commands
-    assert list((candidate.compose.parent / "deployment-backups").glob("*.sqlite3"))
+    assert list((candidate.compose.parent / "deployment-backups").glob("*.sqlite3.cms"))
 
 
 @pytest.mark.parametrize(
@@ -1564,7 +1566,7 @@ def test_pull_failure_never_stops_backend(candidate, host, monkeypatch):
     with pytest.raises(deploy.DeploymentError):
         deploy.deploy_host(candidate)
     assert not any("stop" in command or "up" in command for command in commands)
-    assert not list(candidate.compose.parent.glob("deployment-backups/*.sqlite3"))
+    assert not list(candidate.compose.parent.glob("deployment-backups/*.sqlite3.cms"))
 
 
 @pytest.mark.parametrize("layout", ["manifest", "index"])

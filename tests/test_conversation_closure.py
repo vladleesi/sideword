@@ -145,13 +145,13 @@ def test_closed_room_rejects_new_joins_but_allows_saved_participant_archive_reco
     alice = activate(client, token)
     cid = alice["chat"]["id"]
     change(client, cid, "close")
-    payload = {"token": token, "public_key": base64.b64encode(public_key()).decode(),
+    payload = {"token": token, "hpke_public_key": base64.b64encode(public_key()).decode(),
                "session_credential": secrets.token_urlsafe(32)}
     response = client.post("/api/v1/links/activate", json=payload)
     assert response.status_code == 410
     assert response.json()["detail"] == "conversation closed"
     assert counts(cid)[0] == 1
-    assert "This conversation is closed." in client.get(f"/l/{token}").text
+    assert client.post("/api/v1/links/status", json={"token": token}).json()["status"] == "closed"
     reconnected = join(client, token, alice)
     assert reconnected["user"]["public_id"] == alice["user"]["public_id"]
     assert reconnected["chat"]["closed_at"] is not None
@@ -208,7 +208,7 @@ def test_closure_requires_admin_and_export_import_preserves_closed_state(client)
     assert chat["closed_at"] is not None
     exported_link["chat_index"] = 0
     exported_link["token"] = secrets.token_urlsafe(32)
-    transfer = {"version": 2, "users": [u for u in bundle["users"]
+    transfer = {"version": 3, "users": [u for u in bundle["users"]
                 if u["public_id"] == alice["user"]["public_id"]],
                 "chats": [chat], "links": [exported_link]}
     def import_transfer():

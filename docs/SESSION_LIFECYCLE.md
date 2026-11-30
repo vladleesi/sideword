@@ -29,19 +29,13 @@ Queue expiry continues during closure. Session refresh never extends absolute li
 
 ## Persistence, devices and reconnects
 
-Browser origins/profiles/devices have independent non-exportable keys and participants;
-there is no key/history sync. Same-origin tabs share device state and coordinate refresh.
-IndexedDB history/outboxes are encrypted; invite-vault data uses per-tab session storage.
-New participants receive no old messages addressed to others. Resetting/clearing browser
-state can permanently lose keys/history and does not free a participant slot.
+Each origin, browser profile and device has its own keys and participant identity.
+Same-origin tabs coordinate renewal using a shared handle and HttpOnly cookie.
+Access tokens stay in tab memory. Use a dedicated trusted hostname. Clearing cookies
+can prevent recovery, and clearing site storage can permanently lose keys, history
+and pending sends. Neither action frees a participant slot.
 
-Authenticate, decrypt and persist before ACK. References and media have independent ACKs;
-file verification/storage never delays the text/card. Failed transfers remain retryable.
-Viewing confirms the card, not file completion; see [media delivery](PROTOCOL.md#independent-media-delivery). Downloads are
-ordinary local files that server deletion/revocation cannot erase.
-
-HTTP and WS check live authorization; WS also revalidates while idle/before pushes.
-Checks cannot retract already-sent data or eliminate every check/send race. Polling and
-identical persisted outbox retries recover interruptions. Ordinary restarts retain pending
-content; supported backup restores omit it. Aliases must reach one process/database but
-share no browser state. See [protocol](PROTOCOL.md) and [recovery](UPGRADING.md).
+New members receive only messages addressed to them. Ordinary server restarts retain
+pending deliveries. Restoring a logical backup omits them. Closing or deleting a
+chat cannot erase a participant’s saved history or downloads.
+[Browser admission](API.md#bundled-browser-admission) · [Backups](UPGRADING.md#backups)

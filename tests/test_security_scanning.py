@@ -526,8 +526,8 @@ def test_codeql_analyzes_both_languages_without_builds_or_duplicate_gates():
     assert job["strategy"]["fail-fast"] == "false"
     steps = job["steps"]
     assert [step["uses"] for step in steps if "uses" in step] == [
-        "actions/checkout@v7.0.1", "github/codeql-action/init@v4.39.1",
-        "github/codeql-action/analyze@v4.39.1", "actions/upload-artifact@v7.0.2",
+        "actions/checkout@v7.0.1", "github/codeql-action/init@v4.39.5",
+        "github/codeql-action/analyze@v4.39.5", "actions/upload-artifact@v7.0.2",
     ]
     assert steps[0]["with"]["persist-credentials"] == "false"
     assert steps[1]["with"] == {"languages": "${{ matrix.language }}", "build-mode": "none"}
@@ -557,7 +557,7 @@ def test_workflows_share_severity_policy_and_retain_failure_reports():
         steps = workflow(name)["jobs"][job]["steps"]
         trivy = next(step for step in steps if step.get("id") == "trivy")
         assert trivy["uses"] == "aquasecurity/trivy-action@v0.36.0"
-        assert trivy["with"]["version"] == "v0.76.1"
+        assert trivy["with"]["version"] == "v0.76.2"
         assert set(trivy["with"]["severity"].split(",")) == set(security_scan.SEVERITIES)
         assert trivy["with"]["vuln-type"] == "os,library"
         assert trivy["with"]["scanners"] == "vuln"

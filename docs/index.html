@@ -145,11 +145,11 @@
         </article>
         <article>
           <p class="number">03 / TRANSPORT</p>
-          <div><h3>Encrypted messages and files</h3><p>The web app encrypts locally, including replies and reactions; participants verify peer fingerprints separately. Text/cards arrive independently of encrypted media transfers, with files up to 1 MiB. Filenames and types stay encrypted. Automatic JPEG/PNG/WebP previews stay local and can be hidden until revealed; see <a href="https://github.com/vladleesi/sideword/blob/main/docs/PROTOCOL.md#independent-media-delivery">media limits</a>. HTTPS protects sessions.</p></div>
+          <div><h3>Encrypted messages and files</h3><p>Text, replies, reactions and file details stay encrypted. Attachment cards arrive before file downloads finish. Files can be up to 1 MiB, depending on group size. See <a href="https://github.com/vladleesi/sideword/blob/main/docs/PROTOCOL.md#independent-media-delivery">media limits</a>.</p></div>
         </article>
         <article>
           <p class="number">04 / ADMISSION</p>
-          <div><h3>Participant slots that seal</h3><p>Two personal-room slots; optional group limits. Opening an invite claims no slot; joining claims one and authenticated reconnects reuse it.</p></div>
+          <div><h3>Participant slots that seal</h3><p>Two personal-room slots; optional group limits. Invite secrets stay out of HTTP request URLs. Opening an invite claims no slot; joining claims one and authenticated reconnects reuse it.</p></div>
         </article>
         <article>
           <p class="number">05 / ACCESS</p>
@@ -177,7 +177,7 @@
         </div>
         <figcaption id="relay-caption">
           <p>Message content, filenames and file types stay encrypted. The server sees identities, memberships, routing, timing, sizes and confirmations. Sender-requested link-preview URLs are visible to the relay and fetcher.</p>
-          <p class="architecture-note">Password admission trusts the server/TLS terminator. Client encryption and peer verification remain essential; the protocol has no recipient forward secrecy or post-compromise recovery. First-use pins cannot authenticate initial keys or malicious served code. <a href="https://github.com/vladleesi/sideword/blob/main/docs/SECURITY_REVIEW.md">Security review <span aria-hidden="true">&#8599;</span></a></p>
+          <p class="architecture-note">Password admission trusts the server/TLS terminator. Client encryption and peer verification remain essential; HPKE v2 provides no recipient forward secrecy, post-compromise recovery or post-quantum protection. First-use pins cannot authenticate initial keys or malicious served code. <a href="https://github.com/vladleesi/sideword/blob/main/docs/SECURITY_REVIEW.md">Security review <span aria-hidden="true">&#8599;</span></a></p>
         </figcaption>
       </figure>
     </section>
@@ -195,7 +195,7 @@
             <li>Receive messages over WebSocket or HTTP polling.</li>
             <li>Persist locally, then acknowledge exact delivery.</li>
           </ol>
-          <p class="muted">Local <code>/docs</code> provides OpenAPI. Use renewable sessions, first-frame WS authentication and an agreed encryption format.</p>
+          <p class="muted">Local <code>/docs</code> provides OpenAPI. Use renewable sessions, first-frame WS authentication and the documented HPKE v2 envelope.</p>
         </div>
         <div class="code-panel">
           <div class="code-heading"><span>HTTP + WEBSOCKET</span><span>API V1</span></div>
@@ -209,7 +209,7 @@
       </div>
       <aside class="reference-note">
         <p class="number">BUNDLED WEB APP</p>
-        <div><h3>Open the messenger at /client.</h3><p>The web app uses non-exportable P-256 keys and encrypted local history. Origins, profiles and devices have independent identities; keys and history do not sync. Clearing browser storage can permanently lose them. Group copies multiply bandwidth/storage. Verify peer fingerprints separately. Links open only on click; optional previews load only when enabled on the device. No recipient forward secrecy, post-compromise recovery or server malware inspection. Use a dedicated, trusted browser origin. Increasing pre-1.0 version deployments reset all server state; same-version redeployments preserve it. Browser-local keys/history remain. See the <a href="https://github.com/vladleesi/sideword/blob/main/docs/UPGRADING.md">setup and recovery guide</a>.</p><a class="text-link" href="https://github.com/vladleesi/sideword/blob/main/docs/PROTOCOL.md">Encryption protocol <span aria-hidden="true">&#8599;</span></a></div>
+        <div><h3>Open the messenger at /client.</h3><p>Keys and encrypted history belong to this browser profile and origin. Clearing site storage can permanently lose them. Upgrading to HPKE starts a new device identity and history. See the <a href="https://github.com/vladleesi/sideword/blob/main/docs/UPGRADING.md">setup and recovery guide</a>.</p><a class="text-link" href="https://github.com/vladleesi/sideword/blob/main/docs/PROTOCOL.md">Encryption protocol <span aria-hidden="true">&#8599;</span></a></div>
       </aside>
     </section>
 

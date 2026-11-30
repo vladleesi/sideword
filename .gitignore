@@ -37,3 +37,5 @@ Thumbs.db
 *.log
 .idea/
 .vscode/
+scripts/hpke/node_modules/
+scripts/mls-prototype/node_modules/

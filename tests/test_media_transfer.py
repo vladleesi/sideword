@@ -1,7 +1,6 @@
 """Detached ciphertext shares exact deletion, quotas and retention with message queues."""
 
 import asyncio
-import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -227,13 +226,13 @@ def test_closed_chat_rejects_media_reads_and_uploads(room):
     assert upload(client, users).status_code == 410
 
 
-def test_managed_backup_omits_both_metadata_and_detached_media(room, tmp_path):
+def test_managed_backup_omits_both_metadata_and_detached_media(room, tmp_path, recovery):
     client, users = room()
     send(client, users, message_id="card")
     assert upload(client, users).status_code == 200
     destination = tmp_path / "synthetic-backup.sqlite3"
-    backup_database(Path(get_settings().db_path), destination)
-    with sqlite3.connect(destination) as saved:
+    backup_database(Path(get_settings().db_path), destination, recovery.certificate)
+    with recovery.database(destination) as saved:
         assert saved.execute("SELECT count(*) FROM pending_messages").fetchone() == (0,)
         assert saved.execute("SELECT count(*) FROM send_records").fetchone()[0] >= 2
     assert media(client, users).status_code == 200

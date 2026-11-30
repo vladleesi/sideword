@@ -18,6 +18,7 @@ async function previewClient(mode = 'auto') {
   const fixture = p.filePayload('image.png', 'image/png', fs.readFileSync('tests/fixtures/media/valid.png'));
   app.run('value => { globalThis.fixture = value; }')(fixture);
   app.run(`
+    globalThis.WebSocket = { OPEN: 1 };
     globalThis.created = 0; globalThis.revoked = [];
     globalThis.setTimeout = window.setTimeout;
     globalThis.clearTimeout = window.clearTimeout;
@@ -80,6 +81,55 @@ test('small scroll reversals retain the decoded image instead of blinking throug
   assert.equal(app.run('created'),1);
   assert.equal(app.run('revoked.length'),0);
   assert.equal(app.preview.children[0].textContent,'');
+});
+
+test('tab switches preserve decoded thumbnails and the reading position', async () => {
+  const app = await previewClient();
+  await flushPreviews(app);
+  const image = imageOf(app.preview);
+  const list = app.nodes.get('#message-list');
+  list.scrollTop = 75;
+  app.run('followResizedMessages = false; connectSocket = synchronize = () => {};');
+  for (const state of ['hidden', 'visible', 'hidden', 'visible']) {
+    app.document.visibilityState = state;
+    app.documentEvents.get('visibilitychange')();
+    if (state === 'hidden') {
+      list.emit('scroll');
+      app.resizeMessages();
+      assert.equal(app.run('followResizedMessages'), false);
+    }
+    app.run('renderMessages()');
+    await flushPreviews(app);
+    assert.equal(imageOf(app.preview), image);
+    assert.equal(list.scrollTop, 75);
+  }
+  assert.equal(app.run('created'), 1);
+  assert.equal(app.run('revoked.length'), 0);
+});
+
+test('hiding the tab cancels an unfinished preview and retries it when visible', async () => {
+  const app = await previewClient();
+  const create = app.document.createElement;
+  let finish;
+  app.document.createElement = tag => {
+    const node = create(tag);
+    if (tag === 'img' && !finish) node.decode = () => new Promise(resolve => { finish = resolve; });
+    return node;
+  };
+  await flushPreviews(app);
+  app.run('connectSocket = synchronize = () => {};');
+  app.document.visibilityState = 'hidden';
+  app.documentEvents.get('visibilitychange')();
+  finish();
+  await flushPreviews(app);
+  assert.equal(hasImage(app.preview), false);
+  assert.equal(app.run('created'), 1);
+  assert.equal(app.run('revoked.length'), 1);
+  app.document.visibilityState = 'visible';
+  app.documentEvents.get('visibilitychange')();
+  await flushPreviews(app);
+  assert.equal(imageOf(app.preview).tagName, 'img');
+  assert.equal(app.run('created'), 2);
 });
 
 test('restored image history reserves stable frames before any lazy decoding starts', async () => {
@@ -148,7 +198,7 @@ test('unsupported files and failed image signatures cannot starve a valid automa
   app.run('mediaPreviews.clear()');
 });
 
-for (const action of ['chat', 'removal', 'single-removal', 'hidden', 'pagehide', 'session']) {
+for (const action of ['chat', 'removal', 'single-removal', 'pagehide', 'session']) {
   test(`rendered previews are reused and released on ${action}`, async () => {
     const app = await previewClient();
     assert.equal(app.run('created'), 0);
@@ -166,10 +216,6 @@ for (const action of ['chat', 'removal', 'single-removal', 'hidden', 'pagehide',
       messagesByChat.set(7, messagesByChat.get(7).filter(entry => entry.id !== 'image'));
       renderMessages();
     })()`);
-    if (action === 'hidden') {
-      app.document.visibilityState = 'hidden';
-      app.documentEvents.get('visibilitychange')();
-    }
     if (action === 'pagehide') app.windowEvents.get('pagehide')();
     if (action === 'session') await app.run(`(async () => {
       writeIdentity = async () => { throw new Error('synthetic storage failure'); };
@@ -358,7 +404,7 @@ test('viewer blocks read confirmations underneath and closes on chat switch, ses
     app.run('node => { visibleMessageNodes.add(node); }')(node);
     assert.equal(app.run('node => readableNow(node)')(node), false);
     if (action === 'chat') app.run('selectChat(null)');
-    if (action === 'session') app.run('identity.token = null; updateIdentityUi()');
+    if (action === 'session') app.run('identity.token = null; identity.suspendedToken = true; updateIdentityUi()');
     if (action === 'pagehide') app.windowEvents.get('pagehide')();
     assert.equal(app.nodes.get('#image-viewer').open, false, action);
     assert.equal(app.run('imageViewer.url'), null);
@@ -538,7 +584,9 @@ test('copying a chat image and pasting it back reduces the oversized PNG to a se
   const app = await composerClient();
   const { pasted, paste } = reducingClient(app);
   app.nodes.get('#message-input').value = 'draft stays';
+  app.nodes.get('#attachment-button').focus();
   paste(pasted());
+  assert.equal(app.document.activeElement, app.nodes.get('#message-input'));
   assert.equal(app.nodes.get('#composer-error').hidden, true);
   assert.equal(app.nodes.get('#send-button').disabled, true);
   assert.equal(app.nodes.get('#send-button').textContent, 'Reducing…');
@@ -557,6 +605,7 @@ test('copying a chat image and pasting it back reduces the oversized PNG to a se
   assert.equal(app.nodes.get('#send-button').disabled, false);
   assert.equal(app.nodes.get('#send-button').textContent, 'Send file');
   assert.equal(app.nodes.get('#message-input').value, 'draft stays');
+  assert.equal(app.document.activeElement, app.nodes.get('#message-input'));
   assert.equal(app.run('bitmaps.closed'), 1);
 });
 

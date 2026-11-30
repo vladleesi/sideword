@@ -45,7 +45,7 @@ def create_invite(client, **fields):
 
 def join_payload(**fields):
     return {
-        "public_key": base64.b64encode(public_key()).decode(),
+        "hpke_public_key": base64.b64encode(public_key()).decode(),
         "password": PASSWORD,
         "resume_credential": secrets.token_urlsafe(32),
         "session_credential": secrets.token_urlsafe(32),
@@ -161,13 +161,21 @@ def test_body_invite_validation_never_echoes_secrets_or_claims_slots(client, inv
     assert state(link) == (0, 0, True, 0)
 
 
+def test_legacy_admission_cannot_allocate_a_slot(client):
+    link, _ = create_invite(client, password_mode="none")
+    payload = join_payload(password=None)
+    payload["public_key"] = payload.pop("hpke_public_key")
+    assert join(client, link, payload).status_code == 422
+    assert state(link) == (0, 0, True, 0)
+
+
 def test_body_invite_is_required_and_other_validation_errors_do_not_echo_it(client):
     link, _ = create_invite(client, password_mode="none")
     payload = join_payload(password=None)
     response = client.post("/api/v1/links/activate", params={"token": link["token"]}, json=payload)
     assert response.status_code == 422
     assert link["token"] not in response.text
-    response = join(client, link, {**payload, "public_key": "invalid"})
+    response = join(client, link, {**payload, "hpke_public_key": "invalid"})
     assert response.status_code == 422
     assert link["token"] not in response.text
     assert state(link) == (0, 0, True, 0)
@@ -205,7 +213,7 @@ def test_views_and_failed_auth_do_not_claim_slots(client):
     assert link["password_required"]
     assert link["password_hash"].startswith("scrypt-v1$")
     for _ in range(3):
-        for path in (f"/l/{link['token']}", f"/client?invite={link['token']}"):
+        for path in ("/l", "/client"):
             response = client.get(path, headers={"User-Agent": "LinkPreviewBot"})
             assert response.status_code == 200
             assert response.headers["cache-control"] == "no-store"
@@ -232,7 +240,8 @@ def test_authenticated_retries_seal_and_reconnect(client):
                 ).status_code == 409
     assert join(client, link, join_payload()).status_code == 200
     assert state(link)[:3] == (2, 2, False)
-    assert "room is sealed" in client.get(f"/l/{link['token']}").text
+    status = client.post("/api/v1/links/status", json={"token": link["token"]})
+    assert status.json()["status"] == "used"
     assert join(client, link, join_payload()).status_code == 410
     assert join(client, link, {**alice, "password": None}).status_code == 200
     # A signed existing session works even without the optional retry credential.
@@ -467,7 +476,7 @@ def test_export_import_preserves_protection_and_resume(client):
     chat = bundle["chats"][exported["chat_index"]]
     exported["chat_index"] = 0
     exported["token"] = secrets.token_urlsafe(32)
-    small = {"version": 2, "users": [u for u in bundle["users"]
+    small = {"version": 3, "users": [u for u in bundle["users"]
              if u["public_id"] == first["user"]["public_id"]],
              "chats": [chat], "links": [exported]}
     response = client.post("/admin/api/import", files={
@@ -507,16 +516,37 @@ def test_incompatible_database_is_rejected_without_modification(tmp_path, monkey
     asyncio.run(check())
 
 
-def test_cli_export_uses_current_protected_configuration_format(client, tmp_path, capsys):
+def test_previous_p256_schema_is_refused_on_direct_startup(tmp_path, monkeypatch):
+    async def check():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'before-hpke.sqlite3'}")
+        monkeypatch.setattr(db, "engine", engine)
+        try:
+            await db.init_db()
+            async with engine.begin() as connection:
+                await connection.execute(text(
+                    "ALTER TABLE users RENAME COLUMN hpke_public_key TO public_key"
+                ))
+            with pytest.raises(RuntimeError, match="Use a fresh database"):
+                await db.init_db()
+            async with engine.connect() as connection:
+                rows = await connection.execute(text("PRAGMA table_info(users)"))
+                columns = {row[1] for row in rows}
+                assert "public_key" in columns and "hpke_public_key" not in columns
+        finally:
+            await engine.dispose()
+    asyncio.run(check())
+
+
+def test_cli_export_uses_current_protected_configuration_format(client, tmp_path, capsys, recovery):
     from scripts.export_config import _run
 
     link, _ = create_invite(client)
     assert join(client, link, join_payload()).status_code == 200
     expected = client.get("/admin/api/export").json()
     output = tmp_path / "configuration.json"
-    assert asyncio.run(_run(output)) == 0
+    assert asyncio.run(_run(output, recovery.certificate)) == 0
     capsys.readouterr()
-    actual = json.loads(output.read_text())
+    actual = json.loads(recovery.decrypt(output))
     actual.pop("generated_at")
     expected.pop("generated_at")
     assert actual == expected
@@ -572,3 +602,68 @@ def test_authenticated_member_does_not_retrofit_a_resume_credential(client):
     }).status_code == 200
     assert join(client, link, alice).status_code == 409
     assert state(link)[:2] == (1, 1)
+
+
+def test_browser_admission_rotation_and_resume_require_the_same_device(client):
+    link, page = create_invite(client)
+    token = link["token"]
+    assert "/l#invite=" + token in page.text
+    assert client.get("/l/" + token).status_code == 404
+    assert token not in client.get("/client", params={"invite": token}).text
+    web = {"Origin": "https://testserver", "X-Sideword-Client": "web"}
+    setup = "/api/v1/sessions/browser-device"
+    assert client.post(setup).status_code == 403
+    assert client.post(setup, headers={**web, "Origin": "https://other.test"}).status_code == 403
+    issued = client.post(setup, headers=web)
+    cookie = issued.headers["set-cookie"]
+    for flag in ["__Host-sideword-device=", "HttpOnly", "Secure", "SameSite=strict", "Path=/"]:
+        assert flag in cookie
+    assert "domain=" not in cookie.lower()
+    payload = {**join_payload(), "token": token}
+    admission = "/api/v1/links/browser-activate"
+    first = client.post(admission, json=payload, headers=web)
+    assert first.status_code == 200
+    retry = client.post(admission, json=payload, headers=web)
+    assert retry.json()["session_id"] == first.json()["session_id"]
+    rotation = {"credential": payload["session_credential"],
+                "next_credential": secrets.token_urlsafe(32)}
+    assert client.post("/api/v1/sessions/refresh", json=rotation).status_code == 401
+    path = "/api/v1/sessions/browser-refresh"
+    assert client.post(path, json=rotation, headers={"Origin": web["Origin"]}).status_code == 403
+    assert client.post(path, json=rotation, headers=web).status_code == 200
+    assert client.post(path, json=rotation, headers=web).status_code == 200
+    cookie_value = client.cookies.get("__Host-sideword-device")
+    client.cookies.delete("__Host-sideword-device")
+    assert client.post(path, json=rotation, headers=web).status_code == 401
+    assert client.post(setup, headers=web).status_code == 200
+    assert client.cookies.get("__Host-sideword-device") != cookie_value
+    assert client.post(path, json=rotation, headers=web).status_code == 401
+    assert client.post(admission, json=payload, headers=web).status_code == 409
+    assert state(link)[:2] == (1, 1)
+
+
+def test_invite_lookup_and_renewal_enforce_secure_transport():
+    with TestClient(create_app(), base_url="http://testserver") as insecure:
+        assert insecure.post("/api/v1/links/status", json={"token": "synthetic"}).status_code == 400
+        rotation = {"credential": secrets.token_urlsafe(32),
+                    "next_credential": secrets.token_urlsafe(32)}
+        assert insecure.post("/api/v1/sessions/refresh", json=rotation).status_code == 400
+
+
+def test_local_browser_cookie_is_confined_to_loopback_transport():
+    web = {"X-Sideword-Client": "web"}
+    route = "/api/v1/sessions/browser-device"
+    with TestClient(create_app(), base_url="http://127.0.0.1:8100",
+                    client=("127.0.0.1", 45000)) as local:
+        response = local.post(route, headers=web)
+        assert response.status_code == 200
+        flags = response.headers["set-cookie"]
+        assert flags.startswith("sideword-local-device-8100=")
+        assert "HttpOnly" in flags and "Secure" not in flags
+        assert local.post(route, headers={**web, "Sec-Fetch-Site": "cross-site"}).status_code == 403
+    with TestClient(create_app(), base_url="http://127.0.0.1:8100",
+                    client=("192.0.2.1", 45000)) as remote:
+        assert remote.post(route, headers=web).status_code == 400
+        preflight = remote.options(route, headers={"Origin": "https://example.test",
+                                   "Access-Control-Request-Headers": "x-sideword-client"})
+        assert "access-control-allow-origin" not in preflight.headers

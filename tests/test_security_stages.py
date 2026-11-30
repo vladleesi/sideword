@@ -157,7 +157,7 @@ def test_unregistered_tokens_rejected_across_http_ws_and_activation(room, sessio
             return link.token, link.uses_count
     invite_token, before = asyncio.run(invite())
     assert client.post("/api/v1/links/activate", headers=headers(denied), json={
-        "token": invite_token, "public_key": users[0]["user"]["public_key"],
+        "token": invite_token, "hpke_public_key": users[0]["user"]["public_key"],
         "session_credential": secrets.token_urlsafe(32),
     }).status_code == 401
     assert asyncio.run(invite())[1] == before
@@ -245,7 +245,7 @@ def activate_session(client, user, credential):
         async with SessionLocal() as session:
             return (await session.get(Link, claims["lid"])).token
     return client.post("/api/v1/links/activate", headers=headers(user), json={
-        "token": asyncio.run(invite()), "public_key": user["user"]["public_key"],
+        "token": asyncio.run(invite()), "hpke_public_key": user["user"]["public_key"],
         "session_credential": credential,
     })
 

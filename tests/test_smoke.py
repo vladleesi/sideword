@@ -101,14 +101,16 @@ async def _run() -> None:
             gt = group_tokens[-1]
 
             # ---------- Bundled web messenger ----------
-            r = await c.get(f"/client?invite={pt}")
+            r = await c.get(f"/client#invite={pt}")
             assert r.status_code == 200
             assert "Sideword web messenger" in r.text
-            assert f'value="{pt}"' in r.text
+            assert pt not in r.text
             assert r.headers["cache-control"] == "no-store"
             assert "default-src 'none'" in r.headers["content-security-policy"]
             assert r.headers["x-frame-options"] == "DENY"
-            assert r.text.index('/static/client-protocol.js') < r.text.index('/static/client.js')
+            protocol_index = r.text.index('/static/client-protocol.js')
+            assert r.text.index('/static/vendor/hpke.js') < protocol_index
+            assert protocol_index < r.text.index('/static/client.js')
             client_script = re.search(r'src="(/static/client\.js\?[^\"]+)"', r.text)
             assert client_script is not None
             # A client with the 0.5.0 script cached must fetch a different URL.
@@ -116,7 +118,7 @@ async def _run() -> None:
 
             r = await c.get("/static/client-protocol.js")
             assert r.status_code == 200
-            assert "P256-2DH-HKDF-SHA256-AES256GCM" in r.text
+            assert "sideword-hpke-v2" in r.text
 
             r = await c.get(client_script.group(1))
             assert r.status_code == 200
@@ -125,9 +127,11 @@ async def _run() -> None:
             assert "compareHistoryEntries" in r.text
             assert "messageMeta" in r.text
 
-            r = await c.get(f"/l/{pt}")
+            r = await c.get(f"/l#invite={pt}")
             assert r.status_code == 200
-            assert f"/client?invite={pt}" in r.text
+            assert pt not in r.text
+            lookup = await c.post("/api/v1/links/status", json={"token": pt})
+            assert lookup.json()["status"] == "active"
 
             # ---------- Two clients activate the personal link ----------
             alice_pub = public_key()
@@ -138,7 +142,7 @@ async def _run() -> None:
                 json={
                     "token": pt,
                     "session_credential": secrets.token_urlsafe(32),
-                    "public_key": base64.b64encode(alice_pub).decode(),
+                    "hpke_public_key": base64.b64encode(alice_pub).decode(),
                     "display_name": "Alice",
                 },
             )
@@ -152,7 +156,7 @@ async def _run() -> None:
                 json={
                     "token": pt,
                     "session_credential": secrets.token_urlsafe(32),
-                    "public_key": base64.b64encode(bob_pub).decode(),
+                    "hpke_public_key": base64.b64encode(bob_pub).decode(),
                     "display_name": "Bob",
                 },
             )
@@ -165,7 +169,7 @@ async def _run() -> None:
                 "/api/v1/links/activate",
                 json={"token": pt,
                       "session_credential": secrets.token_urlsafe(32),
-                      "public_key": base64.b64encode(public_key()).decode()},
+                      "hpke_public_key": base64.b64encode(public_key()).decode()},
             )
             assert r.status_code in (410, 404)
 
@@ -262,7 +266,7 @@ async def _run() -> None:
                     json={
                         "token": gt,
                         "session_credential": secrets.token_urlsafe(32),
-                        "public_key": base64.b64encode(pk).decode(),
+                        "hpke_public_key": base64.b64encode(pk).decode(),
                         "display_name": f"User{i}",
                     },
                 )
@@ -326,7 +330,7 @@ async def _run() -> None:
             r = await c.get("/admin/api/export")
             assert r.status_code == 200
             exported = r.json()
-            assert exported["version"] == 2
+            assert exported["version"] == 3
             assert len(exported["users"]) >= 5
             assert len(exported["chats"]) >= 2
 
@@ -348,7 +352,7 @@ async def _run() -> None:
                 "/api/v1/links/activate",
                 json={"token": "no-such-token",
                       "session_credential": secrets.token_urlsafe(32),
-                      "public_key": base64.b64encode(public_key()).decode()},
+                      "hpke_public_key": base64.b64encode(public_key()).decode()},
             )
             assert r.status_code == 404
 

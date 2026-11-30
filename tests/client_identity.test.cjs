@@ -45,7 +45,7 @@ function client(backend) {
     document: { querySelector: () => element, addEventListener() {} },
     window: { addEventListener() {} }, database: backend.database, aliceKey, changedKey,
   });
-  vm.runInContext(fs.readFileSync('app/static/client-protocol.js', 'utf8'), context);
+  require('./load_protocol.cjs')(context);
   vm.runInContext(fs.readFileSync('app/static/client.js', 'utf8')
     .replace(/start\(\)\.catch[^\n]+/, ''), context);
   const run = code => vm.runInContext(code, context);
@@ -58,14 +58,16 @@ function client(backend) {
 
 test('routine identity saves cannot overwrite a concurrent credential rotation', async () => {
   const backend = storage();
-  backend.records.set('identity', { publicId: 'me', token: 'fresh-access',
+  const run = client(backend);
+  const device = await run('generateIdentity()');
+  backend.records.set('identity', { ...device, publicId: 'me', token: 'fresh-access',
     refreshCredential: 'fresh-refresh', pendingRefreshCredential: 'durable-proposal',
     activeInviteToken: 'new-invite', activeInviteChatId: 8 });
-  const run = client(backend);
-  await run(`writeIdentity({ publicId: 'me', token: 'stale-access',
+  await run('readIdentity().then(value => { identity = value; })');
+  await run(`writeIdentity({ ...identity, publicId: 'me', token: 'stale-access',
     refreshCredential: 'stale-refresh', displayName: 'Updated',
     activeInviteToken: 'old-invite', activeInviteChatId: 7 })`);
-  assert.equal(backend.records.get('identity').token, 'fresh-access');
+  assert.equal(backend.records.get('identity').token, undefined);
   assert.equal(backend.records.get('identity').pendingRefreshCredential, 'durable-proposal');
   assert.equal(backend.records.get('identity').displayName, 'Updated');
   assert.equal(backend.records.get('identity').activeInviteToken, 'new-invite');
@@ -103,7 +105,7 @@ test('P-256 setup uses a separate database without reading or overwriting prior 
   const run = client(backend);
   const requestDatabase = name => {
     opened.push(name);
-    assert.equal(name, 'sideword-test-client-p256-payload-v1');
+    assert.equal(name, 'sideword-client-hpke-v2');
     const request = {};
     setImmediate(() => { request.result = backend.database; request.onsuccess(); });
     return request;
@@ -170,11 +172,14 @@ test('changed participant or public key still blocks renewal without overwriting
   for (const change of [{ publicId: 'another-device' }, { publicKey: 'another-key' }]) {
     const backend = storage();
     const run = client(backend);
-    await run(`identity.token = 'access'; deviceLock = async (_, action) => action();
+    await run('generateIdentity().then(value => { identity = value; })');
+    await run(`identity.publicId = 'me';
+      identity.token = 'access'; deviceLock = async (_, action) => action();
       writeIdentity(identity, true)`);
     Object.assign(backend.records.get('identity'), change);
     await assert.rejects(run('ensureFreshSession()'), /no longer matches the device this tab loaded/);
-    assert.equal(backend.records.get('identity').token, 'access');
+    assert.equal(backend.records.get('identity').token, undefined);
+    assert.equal(run('identity.token'), 'access');
   }
 });
 
@@ -245,4 +250,81 @@ test('own fingerprint comes from the local identity even if the server changes t
   assert.equal(observed.local_fingerprint,
     createHash('sha256').update(Buffer.from(changedKey, 'base64')).digest('hex'));
   assert.equal(observed.key_changed, true);
+});
+
+test('stored device with missing, exportable or wrong-purpose keys stays untouched', async () => {
+  const backend = storage();
+  const run = client(backend);
+  const original = await run('generateIdentity()');
+  const exportable = await webcrypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const shortKey = await webcrypto.subtle.generateKey({ name: 'AES-GCM', length: 128 }, false, ['decrypt', 'encrypt']);
+  for (const damaged of [{}, false, { ...original, privateKey: undefined }, { ...original, storageKey: undefined },
+    { ...original, privateKey: exportable.privateKey }, { ...original, storageKey: shortKey },
+    { ...original, privateKey: original.storageKey },
+    { ...original, privateKey: { type: 'private', extractable: false, usages: {},
+      algorithm: { name: 'ECDH', namedCurve: 'P-256' } } }]) {
+    backend.records.set('identity', damaged);
+    await assert.rejects(run('readIdentity()'), /saved device record is unreadable/);
+    await assert.rejects(run('writeIdentity(identity)'), /saved device record is unreadable/);
+    assert.equal(backend.records.get('identity'), damaged);
+  }
+});
+
+test('racing initial device saves keep only the first identity', async () => {
+  const backend = storage();
+  const first = client(backend), second = client(backend);
+  await Promise.all([first('generateIdentity().then(value => { identity = value; })'),
+    second('generateIdentity().then(value => { identity = value; })')]);
+  const results = await Promise.allSettled([first('writeIdentity(identity)'), second('writeIdentity(identity)')]);
+  assert.deepEqual(results.map(result => result.status).sort(), ['fulfilled', 'rejected']);
+  const winner = results[0].status === 'fulfilled' ? first : second;
+  assert.equal(backend.records.get('identity').publicKey, winner('identity.publicKey'));
+});
+
+test('admission exercises restored HPKE and history handles and rejects substituted keys', async () => {
+  const backend = storage();
+  const run = client(backend);
+  await run('generateIdentity().then(value => { identity = value; return writeIdentity(value); })');
+  const saved = backend.records.get('identity');
+  const other = await run('generateIdentity()');
+  for (const field of ['privateKey', 'storageKey']) {
+    backend.records.set('identity', { ...saved, [field]: other[field] });
+    await assert.rejects(run('verifyIdentityPersistence()'), /saved device record is unreadable/);
+    assert.equal(backend.records.get('identity')[field], other[field]);
+  }
+});
+
+
+test('reload renews from cookie-bound handles and stores no access JWT on retry or success', async () => {
+  const backend = storage();
+  const run = client(backend);
+  await run(`(async () => {
+    identity = { ...await generateIdentity(), publicId: "me", sessionId: "session",
+      refreshCredential: "fixture-handle", token: "access-only-in-memory" };
+    await writeIdentity(identity, true);
+    identity = await readIdentity();
+    deviceLock = async (_, action) => action();
+    connectSocket = disconnectSocket = () => {};
+    globalThis.calls = [];
+    fetchClient = async (path, options) => {
+      calls.push({ path, headers: options.headers, body: JSON.parse(options.body) });
+      if (calls.length === 1) throw new Error("reply lost");
+      return { ok: true, body: { token: "new-access-only-in-memory", session_id: "session",
+        access_expires_at: new Date(Date.now() + 900000).toISOString(),
+        session_expires_at: new Date(Date.now() + 3600000).toISOString() } };
+    };
+  })()`);
+  assert.equal(run('identity.token'), undefined);
+  await assert.rejects(run('ensureFreshSession()'), /reply lost/);
+  const proposed = backend.records.get('identity').pendingRefreshCredential;
+  assert.ok(proposed);
+  await run('ensureFreshSession()');
+  assert.equal(run('identity.token'), 'new-access-only-in-memory');
+  assert.equal(run('calls[1].path'), '/api/v1/sessions/browser-refresh');
+  assert.equal(run('calls[1].headers["X-Sideword-Client"]'), 'web');
+  assert.equal(run('calls[1].body.next_credential'), proposed);
+  assert.equal(backend.records.get('identity').refreshCredential, proposed);
+  assert.equal(backend.records.get('identity').token, undefined);
+  await run('ensureFreshSession()');
+  assert.equal(run('calls.length'), 2);
 });

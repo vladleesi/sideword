@@ -3,12 +3,9 @@
 from html.parser import HTMLParser
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
-from starlette.requests import Request
 
 from app.main import create_app
-from app.templates import templates
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -209,56 +206,14 @@ def test_admin_login_retains_original_styles_fields_csrf_and_errors():
         assert "Invalid username or password." in rejected.text
 
 
-@pytest.mark.parametrize("status, expected, action", [
-    ("active", "Open it in a compatible Sideword client to activate.", "Open web messenger"),
-    ("expired", "This link expired. Ask your administrator for a fresh invite.", None),
-    ("used", "This room is sealed. All participant slots are filled.",
-     "Reconnect from your joined browser"),
-    ("revoked", "This link was revoked by an administrator.", None),
-    ("unknown", "This invite token does not exist.", None),
-])
-def test_invite_states_use_client_theme_and_preserve_status_messages(status, expected, action):
-    request = Request({"type": "http", "method": "GET", "path": "/l/example-invite",
-                       "headers": []})
-    html = templates.env.get_template("landing.html").render(
-        request=request, token="example-invite", status=status,
-        details={"is_personal": True, "password_required": True},
-    )
-    assert expected in html
-    assert "client.css" in html
-    assert "admin.css" not in html
+def test_invite_landing_has_local_assets_and_password_guidance():
+    html = (ROOT / "app/templates/landing.html").read_text()
     assert html.index("appearance.js") < html.index("client.css")
-    assert "Web client · " in html and "unaudited" not in html
+    assert "invite-landing.js" in html
+    assert 'id="invite-password" hidden' in html
+    assert "Opening this page does not reserve a participant slot." in html
     assert len([node for node in Structure(html).nodes
                 if node["attrs"].get("name") == "appearance"]) == 3
-    if action:
-        assert action in html
-        assert 'href="/client?invite=example-invite"' in html
-        # Tokens are URL-encoded, so characters such as & or # cannot alter the query.
-        tricky = templates.env.get_template("landing.html").render(
-            request=request, token="a&b#c", status=status,
-            details={"is_personal": True, "password_required": True})
-        assert 'href="/client?invite=a%26b%23c"' in tricky
-    else:
-        assert 'href="/client?invite=' not in html
-    if status == "active":
-        assert "private 1:1 chat" in html
-        assert "Opening this page does not reserve a participant slot." in html
-        assert "Ask the creator for it separately." in html
-        assert 'class="invite-token"' in html
-    else:
-        assert 'class="invite-token"' not in html
-
-
-def test_group_invite_preserves_type_and_optional_password_guidance():
-    request = Request({"type": "http", "method": "GET", "path": "/l/example-invite",
-                       "headers": []})
-    html = templates.env.get_template("landing.html").render(
-        request=request, token="example-invite", status="active",
-        details={"is_personal": False, "password_required": False},
-    )
-    assert "<b>group</b> invite link" in html
-    assert "The room also requires a phrase or password." not in html
 
 
 def test_message_details_structure_and_theme_confirmation_styles():
@@ -324,7 +279,7 @@ def test_attachment_cards_use_the_same_text_and_media_spacing_for_both_senders()
 def test_client_pages_show_the_application_version_in_the_header_badge():
     from app.version import __version__
     with TestClient(create_app(), base_url="https://testserver") as client:
-        pages = [client.get("/client").text, client.get("/l/not-a-real-invite").text]
+        pages = [client.get("/client").text, client.get("/l").text]
     for page in pages:
         assert f'<span class="app-version">v{__version__}</span>' in page
         assert page.count('class="app-version"') == 1

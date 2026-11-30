@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..browser_session import bound_credential, device_cookie
 from ..db import get_session
 from ..deps import resolve_client_user
 from ..invite_security import require_secure_transport, resume_digest
@@ -52,7 +53,7 @@ async def activate(
     await session.execute(text("BEGIN IMMEDIATE"))
     existing = await _current_user_if_any(session, authorization)
 
-    pub_key = _decode_b64(payload.public_key)
+    pub_key = _decode_b64(payload.hpke_public_key)
     if existing is not None and pub_key != existing.public_key:
         raise HTTPException(
             status_code=409,
@@ -84,3 +85,15 @@ async def activate(
         user=next(peer for peer in chat_info.participants if peer.public_id == user.public_id),
         chat=chat_info,
     )
+
+@router.post("/browser-activate", response_model=LinkActivateResponse)
+async def activate_browser(
+    payload: LinkActivateRequest, request: Request,
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
+) -> LinkActivateResponse:
+    cookie = device_cookie(request)
+    payload.session_credential = bound_credential(cookie, "session", payload.session_credential)
+    if payload.resume_credential is not None:
+        payload.resume_credential = bound_credential(cookie, "resume", payload.resume_credential)
+    return await activate(payload, request, authorization, session)

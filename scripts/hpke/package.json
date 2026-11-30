@@ -1,0 +1,16 @@
+{
+  "name": "sideword-hpke-bundle",
+  "private": true,
+  "scripts": {
+    "build": "esbuild entry.js --bundle --format=iife --global-name=SidewordHpke --target=safari15.4 --external:crypto --outfile=../../app/static/vendor/hpke.js"
+  },
+  "dependencies": {
+    "@hpke/core": "1.10.1"
+  },
+  "overrides": {
+    "@hpke/common": "1.13.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

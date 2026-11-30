@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.15.2"
       - name: Install main's Python audit environment once
         run: |
           python -m pip install --upgrade 'pip>=26.2.2,<27'
@@ -37,8 +37,8 @@ jobs:
       # update TRIVY_VERSION, TRIVY_SHA256 and the action's version together.
       - name: Install the pinned Trivy release
         env:
-          TRIVY_VERSION: "0.76.1"
-          TRIVY_SHA256: c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0
+          TRIVY_VERSION: "0.76.2"
+          TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
         run: |
           archive="$RUNNER_TEMP/trivy.tar.gz"
           curl -fsSL --retry 3 -o "$archive" \
@@ -56,7 +56,7 @@ jobs:
           TRIVY_IGNOREFILE: /dev/null
           TRIVY_IGNORE_UNFIXED: "false"
         with:
-          version: v0.76.1
+          version: v0.76.2
           skip-setup-trivy: "true"
           scan-type: image
           image-ref: ${{ steps.image.outputs.image_id }}

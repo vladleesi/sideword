@@ -51,7 +51,7 @@ def test_restore_requires_key_rotation_and_session_removal(
     original, engine = recovery_database("original.sqlite3")
     backup = tmp_path / "restored.sqlite3"
     admissions = [{
-        "public_key": base64.b64encode(public_key()).decode(),
+        "hpke_public_key": base64.b64encode(public_key()).decode(),
         "resume_credential": secrets.token_urlsafe(32),
         "session_credential": secrets.token_urlsafe(32),
     } for _ in range(2)]
