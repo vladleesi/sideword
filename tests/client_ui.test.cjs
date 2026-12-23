@@ -393,11 +393,11 @@ test('participant details expose full values, duplicate identities, unchecked an
   const rows = app.nodes.get('#participant-keys').children;
   assert.equal(rows.length, 3);
   assert.equal(rows[0].tagName, 'details');
-  assert.equal(rows[0].children[0].children[0].textContent, 'Alex (this device)');
+  assert.equal(rows[0].children[0].children[0].textContent, 'Alex');
   assert.equal(rows[1].children[0].children[0].textContent, 'Alex');
-  // Routine pinned keys stay quiet; only states needing attention are shown.
-  assert.equal(rows[1].children[0].children[2].textContent, '');
-  assert.equal(rows[0].children[0].children[2].textContent, '');
+  // A pinned key is not a verified one, and the list says so.
+  assert.equal(rows[1].children[0].children[2].textContent, 'Not verified');
+  assert.equal(rows[0].children[0].children[2].textContent, 'This device');
   assert.equal(rows[2].children[0].children[2].textContent, 'Key not checked');
   assert.equal(rows[2].children[0].children[0].textContent, '<b>Alex</b>');
   assert.equal(rows[2].children[0].children[0].children.length, 0);
@@ -429,7 +429,7 @@ test('presence shows accurate counts and discreet participant states, then clear
   app.run(`receivePresence({ type: 'presence', valid_for_ms: 35000, chats: [
     { chat_id: 7, participants: ['me', 'peer-a', 'peer-b'], online: ['me', 'peer-a'] }
   ] });`);
-  assert.equal(header.textContent, '2 of 3 online');
+  assert.equal(header.textContent, 'Alex online');
   assert.equal(states()[1].textContent, 'Online');
   assert.equal(states()[1].className, 'participant-presence online');
   assert.equal(states()[2].textContent, 'Offline');
@@ -444,14 +444,14 @@ test('presence leases expire even when background timers pause, and reconnect re
     {chat_id: 7, participants: ['me', 'peer-a', 'peer-b'], online: ['peer-b']}
   ]});`;
   app.run(snapshot);
-  assert.equal(app.nodes.get('#participant-count').textContent, '1 of 3 online');
+  assert.equal(app.nodes.get('#participant-count').textContent, '<b>Alex</b> online');
   app.window.now = 35001;
   app.run('renderPresence();');
   assert.match(app.nodes.get('#participant-count').textContent, /Presence unknown/);
   app.run('clearPresence(); updateConnectionState(true);');
   assert.match(app.nodes.get('#participant-count').textContent, /Presence unknown/);
   app.run(snapshot);
-  assert.equal(app.nodes.get('#participant-count').textContent, '1 of 3 online');
+  assert.equal(app.nodes.get('#participant-count').textContent, '<b>Alex</b> online');
   app.timers.at(-1)();
   assert.match(app.nodes.get('#participant-count').textContent, /Presence unknown/);
 });
@@ -505,14 +505,14 @@ test('WebSocket presence bypasses blocked delivery work and ignores replaced con
   globalThis.livePresence = JSON.stringify({type: 'presence', valid_for_ms: 35000,
     chats: [{chat_id: 7, participants: ['me', 'peer-a', 'peer-b'], online: ['me']}]});
   socket.emit('message', {data: livePresence});`);
-  assert.equal(app.nodes.get('#participant-count').textContent, '1 of 3 online');
+  assert.equal(app.nodes.get('#participant-count').textContent, 'No one else online');
   assert.equal(app.run('JSON.parse(socket.sent[0]).presence'), true);
   app.run(`socket = null; connectSocket();
     originalSocket.emit('message', {data: livePresence});`);
   assert.match(app.nodes.get('#participant-count').textContent, /Presence unknown/);
   app.run(`socket.emit('message', {data: livePresence});
     originalSocket.emit('close');`);
-  assert.equal(app.nodes.get('#participant-count').textContent, '1 of 3 online');
+  assert.equal(app.nodes.get('#participant-count').textContent, 'No one else online');
   app.run(`socket.emit('message', {data: JSON.stringify({type: 'auth_error'})});`);
   assert.match(app.nodes.get('#participant-count').textContent, /Presence unknown/);
 });
@@ -725,7 +725,7 @@ test('timestamp formatters are shared only within a render and follow locale and
     [locale, timeZone] = environment;
     constructions = 0;
     app.run('renderMessages();');
-    assert.equal(constructions, 2);
+    assert.equal(constructions, 3); // Time, full title and the day label.
     const header = app.nodes.get('#message-list').firstChild.messageHeader;
     const timestamp = new Date('2026-10-15T12:00:00Z');
     assert.equal(header.timestamp.textContent, new Intl.DateTimeFormat(locale,
@@ -743,11 +743,11 @@ test('timestamp formatters are shared only within a render and follow locale and
 test('connection and device settings retain complete public ID without displaying credentials', () => {
   const app = client();
   app.run('updateConnectionState(true);');
-  assert.equal(app.nodes.get('#connection-label').textContent, 'Live');
+  assert.equal(app.nodes.get('#connection-label').textContent, 'Connected');
   assert.equal(app.nodes.get('#device-public-id').textContent, 'me');
   assert.equal(app.nodes.get('#identity-label').textContent, 'Connected');
   app.run('updateConnectionState(false);');
-  assert.equal(app.nodes.get('#connection-label').textContent, 'Polling');
+  assert.equal(app.nodes.get('#connection-label').textContent, 'Updates may be delayed');
   app.run('invitePending = true; updateConnectionState(false);');
   assert.equal(app.nodes.get('#connection-label').textContent, 'Offline');
   assert.doesNotMatch(app.nodes.get('#identity-label').textContent, /not-for-display|never-display/);
@@ -828,7 +828,8 @@ for (const mobile of [false, true]) {
     assert.equal(rows.length, entries.length);
     for (const [index, row] of rows.entries()) {
       const outgoing = entries[index].kind === 'mine';
-      assert.deepEqual(row.children, [row.messageHeader, row.messageBubble]);
+      assert.deepEqual(row.children, outgoing ? [row.messageHeader, row.messageBubble, row.messageMeta]
+        : [row.messageHeader, row.messageBubble]);
       assert.deepEqual(row.messageHeader.children, [row.messageHeader.sender, row.messageHeader.dot, row.messageHeader.timestamp]);
       assert.equal(row.messageHeader.timestamp.tagName, 'time');
       assert.equal(row.messageHeader.dot.textContent, '·');
@@ -839,7 +840,8 @@ for (const mobile of [false, true]) {
       assert.equal(row.messageHeader.sender.textContent, outgoing ? 'Alex' : '<b>Alex</b>');
       assert.ok(row.className.split(' ').includes(entries[index].kind));
       if (outgoing) {
-        assert.deepEqual(row.messageBubble.children, [row.messageContent, row.messageFooter]);
+        assert.deepEqual(row.messageBubble.children, [row.messageContent]);
+        assert.deepEqual(row.messageMeta.children, [row.messageFooter]);
         assert.equal(row.messageFooter.indicator.parent, row.messageFooter);
         row.messageFooter.indicator.emit('click', {stopPropagation(){}});
         assert.equal(app.nodes.get('#message-details').open, true);

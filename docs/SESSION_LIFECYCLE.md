@@ -35,6 +35,9 @@ Access tokens stay in tab memory. Use a dedicated trusted hostname. Clearing coo
 can prevent recovery, and clearing site storage can permanently lose keys, history
 and pending sends. Neither action frees a participant slot.
 
+Verified-key marks belong to one browser profile. They are not shared with other devices
+and disappear when device storage is reset.
+
 New members receive only messages addressed to them. Ordinary server restarts retain
 pending deliveries. Restoring a logical backup omits them. Closing or deleting a
 chat cannot erase a participant’s saved history or downloads.

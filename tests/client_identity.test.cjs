@@ -49,7 +49,7 @@ function client(backend) {
   vm.runInContext(fs.readFileSync('app/static/client.js', 'utf8')
     .replace(/start\(\)\.catch[^\n]+/, ''), context);
   const run = code => vm.runInContext(code, context);
-  run(`realOpenDatabase = openDatabase; openDatabase = async () => database;
+  run(`queueChatListRefresh = () => {}; realOpenDatabase = openDatabase; openDatabase = async () => database;
     identity = { publicKey: 'local-device', publicId: 'me' };
     peer = { public_id: 'alice', public_key: aliceKey, key_fingerprint: 'server-lie' };
   `);

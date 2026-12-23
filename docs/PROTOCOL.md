@@ -147,8 +147,9 @@ Revoke URLs for distant or removed messages, chat or session changes, and page u
 Canceled decodes retain slots until settled; stuck decoders may require reload. CSP
 permits Blob URLs only for images; no external requests. Unsupported files stay downloadable.
 
-Cards omit filenames, put media below optional text and reserve image frames before
-decoding. Restore at latest messages; stop following when the user scrolls away.
+File cards show the sender-provided name after replacing path, control and direction
+characters, as text only; it proves nothing about the content. Image cards show no name.
+Put media below optional text and reserve image frames before decoding. Restore at latest messages; stop following when the user scrolls away.
 Declared images that fail validation or decoding show an unavailable state.
 
 Incoming images preview automatically unless a device `localStorage` setting selects
@@ -233,6 +234,11 @@ Compare full lowercase hex SHA-256 fingerprints of raw public points through ano
 trusted channel. First-use pins bind peer ID/local key/origin; atomic writes prevent
 tab overwrites, and mismatches block sending/decryption. Pins cannot authenticate
 initial substitution, a malicious roster or served code. Names grant no trust.
+
+After comparing, a user can mark a peer's key as verified. The mark stores that exact
+fingerprint in the device's IndexedDB, bound to the local and peer identities. It is shown
+only while the pinned key still matches; any difference, or unreadable storage, counts as
+not verified. Marks are never sent, and never relax pinning, blocking or decryption checks.
 
 IndexedDB `sideword-client-hpke-v2` v1, store `device`, holds non-exportable
 identity/history CryptoKeys. History/outboxes use separate AES-256-GCM, fresh 12-byte IVs

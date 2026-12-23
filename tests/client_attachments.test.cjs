@@ -203,8 +203,11 @@ test('safe card and explicit generic Blob download never embed content; URLs are
   const download = card.children.find(node => node.tagName === 'button');
   const error = card.children.find(node => node.className === 'field-error');
   assert.equal(info.children[0].children.length, 0);
-  assert.equal(info.children[0].textContent, 'File · 2 B');
-  assert.equal(info.children[1].textContent, 'Saved on this device');
+  // The sender's name is shown only as sanitized text: no path, control or direction characters.
+  assert.equal(info.children[0].textContent, 'evil<script>.html');
+  assert.equal(info.children[1].textContent, 'File · 2 B');
+  assert.equal(info.children[2].textContent, 'Saved on this device');
+  assert.equal(card.children.find(node => node.className === 'file-tile').textContent, 'HTML');
   assert.equal(download.textContent, 'Download');
   assert.equal(download.attributes.get('aria-label'), 'Download attachment');
   app.run(`globalThis.blobs = []; globalThis.revoked = []; globalThis.clicks = [];

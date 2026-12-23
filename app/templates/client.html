@@ -12,90 +12,139 @@
   <link rel="preload" href="/static/fonts/IBMPlexSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/IBMPlexMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/static/appearance.js?v=2"></script>
-  <link rel="stylesheet" href="/static/client.css?v=51">
+  <link rel="stylesheet" href="/static/client.css?v=54">
   <script src="/static/vendor/hpke.js?v=1" defer></script>
   <script src="/static/client-protocol.js?v=11" defer></script>
   <script src="/static/client-media.js?v=10" defer></script>
   <script src="/static/client-links.js?v=2" defer></script>
-  <script src="/static/client-emoji.js?v=2" defer></script>
-  <script src="/static/client.js?v=73" defer></script>
+  <script src="/static/client-emoji.js?v=3" defer></script>
+  <script src="/static/client.js?v=74" defer></script>
 </head>
 <body class="messenger">
   <a class="skip-link" href="#workspace">Skip to workspace</a>
-  <header class="client-header">
-    <div class="brand-line">
-      <a class="client-brand" href="/client"><img src="/static/mark.svg?v=1" width="28" height="28" alt="">Sideword<span aria-hidden="true"> /</span></a>
-      <span class="test-badge">Web client · <span class="app-version">v{{ app_version }}</span></span>
-    </div>
-    <div class="header-controls">
-      <span class="connection-label" role="status"><span id="connection-state" class="status-dot" aria-hidden="true"></span><span id="connection-label">Loading</span></span>
-      <button id="device-settings-button" class="button subtle" type="button" aria-label="Device settings" aria-haspopup="dialog" aria-controls="device-settings">
-        <svg class="mobile-control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-          <path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--bg)"/><circle cx="15" cy="17" r="3" fill="var(--bg)"/>
-        </svg>
-        <span class="control-label">Device settings</span>
+  <header class="gate-header">
+    <a class="client-brand" href="/client"><img src="/static/mark.svg?v=1" width="26" height="26" alt="">Sideword</a>
+    <span class="gate-tools">
+      <span id="gate-host" class="gate-host"></span>
+      <button id="gate-settings-button" class="icon-button" type="button" aria-label="Device settings" aria-haspopup="dialog" aria-controls="device-settings">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
       </button>
-    </div>
+    </span>
   </header>
 
   <main id="workspace" class="client-shell" tabindex="-1">
     <section id="loading-panel" class="setup-panel startup-loader" aria-labelledby="loading-heading" role="status" aria-live="polite">
-      <p class="eyebrow">This device</p>
+      <p class="gate-status"><span class="status-dot loading" aria-hidden="true"></span>This device</p>
       <h1 id="loading-heading">Opening Sideword</h1>
-      <p class="muted">Loading saved keys and local history…</p>
+      <p class="gate-lead">Loading saved keys and local history…</p>
       <div class="reload-progress">
         <progress class="sr-only" aria-label="Restoring conversations"></progress>
         <span aria-hidden="true"></span>
       </div>
+      <div class="gate-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
     </section>
-    <section id="setup-panel" class="setup-panel" aria-labelledby="setup-heading" hidden>
-      <p class="eyebrow">Join a conversation</p>
-      <h1 id="setup-heading">Activate an invite</h1>
-      <p class="muted">A P-256 device identity is generated locally. The private key never leaves this browser. Rooms created before the P-256 update require a new invite.</p>
+    <section id="setup-panel" class="setup-panel" aria-labelledby="setup-heading" data-gate="join" hidden>
+      <p class="gate-status"><span class="status-dot" aria-hidden="true"></span><span id="setup-status">Join a conversation</span></p>
+      <h1 id="setup-heading">Join with an invite</h1>
+      <p id="setup-lead" class="gate-lead">No account, no install. Pick a name for this chat and join from this browser.</p>
+      <button id="reconnect-session" class="button primary gate-action" type="button" hidden>Reconnect saved session</button>
+      <button id="use-new-invite" class="button gate-action" type="button" hidden>Use a new invite</button>
+      <p id="session-note" class="gate-note" hidden><strong>If the session expired</strong> Ask for a fresh invite to rejoin. History already saved in this browser stays here.</p>
+      <div id="storage-note" hidden>
+        <ul class="gate-facts">
+          <li><svg class="icon ok" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12 5 5 9-10"/></svg><span><strong>Keep existing device data.</strong> Your history may still be recoverable.</span></li>
+          <li><svg class="icon danger" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg><span><strong>Do not use Reset device.</strong> It permanently deletes keys and history.</span></li>
+        </ul>
+        <button id="reload-page" class="button primary gate-action" type="button">Reload and try again</button>
+      </div>
       <form id="activation-form" class="activation-form">
-        <label for="invite-token">Invite token</label>
-        <input id="invite-token" name="invite" value="" maxlength="128"
-               autocomplete="off" spellcheck="false" enterkeyhint="go" required>
+        <details id="invite-token-details" class="invite-token" open>
+          <summary>Invite token</summary>
+          <label class="sr-only" for="invite-token">Invite token</label>
+          <input id="invite-token" name="invite" value="" maxlength="128"
+                 autocomplete="off" spellcheck="false" enterkeyhint="go" required>
+        </details>
         <label for="display-name">Name in this chat</label>
         <input id="display-name" name="display_name" maxlength="64"
-               autocomplete="nickname" enterkeyhint="go" placeholder="Your name for this chat" required aria-describedby="display-name-error">
+               autocomplete="nickname" enterkeyhint="go" placeholder="How others will see you" required aria-describedby="display-name-error">
         <small id="display-name-error" role="alert" hidden></small>
-        <label for="join-password">Room phrase or password (if protected)</label>
+        <label for="join-password">Room password <span>only if protected</span></label>
         <input id="join-password" type="password" name="room_password" maxlength="128"
                autocomplete="off" enterkeyhint="go" aria-describedby="activation-error">
         <small id="activation-error" role="alert" hidden></small>
-        <button class="button primary" type="submit">Join room</button>
-        <button id="reconnect-session" class="button subtle" type="button" hidden>Reconnect saved session</button>
+        <button class="button primary gate-action" type="submit">Join chat</button>
+        <p class="form-help">Opening this page does not reserve a place. Joining does.</p>
       </form>
-      <div class="setup-security">
-        <strong>Testing only</strong>
-        <p>Keys stay in this browser and messages are encrypted before upload. Use HTTPS anywhere except localhost.</p>
-      </div>
+      <ul id="join-facts" class="gate-facts">
+        <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3"/></svg><span><strong>Your key is made here.</strong> It never leaves this browser.</span></li>
+        <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20h8M12 16v4"/></svg><span><strong>History stays on this device.</strong> Clearing site data deletes it for good.</span></li>
+        <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 4 6v6c0 4.5 3.2 8 8 9 4.8-1 8-4.5 8-9V6Z"/><path d="m9 12 2 2 4-4.5"/></svg><span><strong>Verify after joining.</strong> Compare fingerprints over a channel you trust.</span></li>
+      </ul>
+      <p class="gate-footer">v{{ app_version }}{% if app_version.startswith("0.") %} · pre-1.0 software{% endif %}</p>
     </section>
 
     <div id="client-panel" class="client-grid" data-mobile-view="chats" hidden>
       <aside class="chat-sidebar" aria-labelledby="chats-heading">
-        <div class="panel-heading">
+        <div class="sidebar-heading">
+          <a class="client-brand" href="/client" aria-label="Sideword"><img src="/static/mark.svg?v=1" width="28" height="28" alt=""></a>
+          <div class="sidebar-title">
+            <p>Sideword</p>
+            <p class="connection-label" role="status"><span id="connection-state" class="status-dot loading" aria-hidden="true"></span><span id="connection-label">Loading</span></p>
+          </div>
+          <button id="device-settings-button" class="icon-button" type="button" aria-label="Device settings" aria-haspopup="dialog" aria-controls="device-settings">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
+          </button>
+        </div>
+        <div class="offline-banner">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 4-2.5M19 13a10 10 0 0 0-5-2.8M12 20h.01"/></svg>
+          <p><strong>You are offline.</strong> Messages are saved here and sent when the connection returns.</p>
+        </div>
+        <div class="list-heading">
           <h2 id="chats-heading">Conversations</h2>
-          <button id="refresh-button" class="button subtle" type="button">Refresh</button>
+          <button id="refresh-button" class="text-button" type="button">Refresh</button>
         </div>
         <div id="chat-list" class="chat-list" role="list"></div>
+        <div id="unsent-summary" class="unsent-summary" role="status" hidden>
+          <p><strong id="unsent-count"></strong> Saved on this device.</p>
+          <button id="unsent-retry" class="button" type="button">Retry</button>
+        </div>
+        <div class="sidebar-footer">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20h8M12 16v4"/></svg>
+          <div><p>This device</p><p>Keys and history stored here</p></div>
+        </div>
       </aside>
       <section id="conversation" class="conversation" aria-labelledby="conversation-title">
         <div class="conversation-heading">
-          <button id="back-to-chats" class="button subtle mobile-back" type="button" aria-label="Back to conversations">← Back</button>
+          <button id="back-to-chats" class="icon-button mobile-back" type="button" aria-label="Back to conversations"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
           <div class="conversation-label">
             <h2 id="conversation-title" tabindex="-1">No conversation selected</h2>
             <p class="conversation-meta"><span id="conversation-kind">Select a chat</span><span id="participant-count"></span></p>
           </div>
-          <button id="conversation-details-button" class="button subtle" type="button" aria-label="Conversation details" aria-haspopup="dialog" aria-controls="conversation-details" disabled>
-            <svg class="mobile-control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v.5"/>
-            </svg>
-            <span class="control-label">Conversation details</span>
+          <button id="verification-chip" class="verification-chip" type="button" aria-haspopup="dialog" aria-controls="conversation-details" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 4 6v6c0 4.5 3.2 8 8 9 4.8-1 8-4.5 8-9V6Z"/><path d="m9 12 2 2 4-4.5"/></svg><span id="verification-label"></span>
+          </button>
+          <button id="conversation-details-button" class="icon-button" type="button" aria-label="Conversation details" aria-haspopup="dialog" aria-controls="conversation-details" disabled>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M15 4v16"/></svg>
           </button>
         </div>
-        <p id="key-change-warning" class="security-warning" role="alert" hidden></p>
+        <div class="offline-banner">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 4-2.5M19 13a10 10 0 0 0-5-2.8M12 20h.01"/></svg>
+          <p><strong>You are offline.</strong> New messages are saved on this device and sent when the connection returns.</p>
+        </div>
+        <div id="key-banner" class="key-banner" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 2 21h20ZM12 10v5M12 18v.5"/></svg>
+          <div>
+            <strong>Key changed. Messaging is blocked.</strong>
+            <p id="key-change-warning" class="security-warning" role="alert" hidden></p>
+          </div>
+          <button id="compare-fingerprints" class="button danger" type="button" aria-haspopup="dialog" aria-controls="conversation-details">Compare fingerprints</button>
+        </div>
+        <div id="empty-workspace" class="empty-workspace" hidden>
+          <p id="empty-status" class="eyebrow">This device is ready</p>
+          <h2 id="empty-heading">Nothing here yet.</h2>
+          <p id="empty-text">Sideword is invite-only. Open an invite link from the person who runs this server, or paste the token here.</p>
+          <button id="enter-invite" class="button primary" type="button">Enter an invite token</button>
+        </div>
         <div id="waiting-notice" class="waiting-notice" role="status" aria-live="polite" aria-atomic="true" hidden>
           <strong>Waiting for another participant</strong>
           <p>You're the only person in this conversation. You can send messages once someone else joins using a room invite.</p>
@@ -105,43 +154,50 @@
         <div id="message-list" class="message-list" role="log" aria-live="polite" aria-label="Messages" tabindex="0">
           <p class="empty-state">Choose a conversation to view messages.</p>
         </div>
+        <section id="pending-sends" class="pending-sends" hidden aria-labelledby="pending-sends-title">
+          <div class="pending-heading">
+            <h3 id="pending-sends-title">Messages needing attention</h3>
+            <button id="retry-pending-sends" class="button" type="button">Try again</button>
+          </div>
+          <ul id="pending-send-list" tabindex="0" aria-label="Messages needing attention"></ul>
+        </section>
+        <div id="closed-notice" class="closed-notice" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="1"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+          <p><strong>Conversation closed.</strong> Saved history is kept on this device; messaging is paused.</p>
+        </div>
         <form id="message-form" class="composer">
           <div id="reply-preview" class="reply-preview" hidden>
             <p class="reply-preview-text">
               <span class="reply-preview-label">Replying to <strong id="reply-preview-name"></strong></span>
               <span id="reply-preview-excerpt" class="reply-preview-excerpt"></span>
             </p>
-            <button id="reply-cancel" class="button subtle icon-button" type="button" aria-label="Cancel reply" title="Cancel reply">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="m6 6 12 12 M18 6 6 18"/></svg>
-            </button>
+            <button id="reply-cancel" class="icon-button" type="button" aria-label="Cancel reply" title="Cancel reply"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
           </div>
           <div id="attachment-preview" class="attachment-selection" hidden>
-            <span id="attachment-tile" class="file-tile" aria-hidden="true">
-              <svg class="file-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z M14 2v6h6 M8 13h8 M8 17h5"/></svg>
-            </span>
+            <span id="attachment-tile" class="file-tile" aria-hidden="true"><span id="attachment-type" class="file-type"></span></span>
             <div class="attachment-info" role="status" aria-atomic="true">
-              <span class="attachment-caption">Ready to send</span>
+              <span id="attachment-caption" class="attachment-caption">Ready to send</span>
               <span id="attachment-label" class="attachment-name"></span>
               <small id="attachment-size" class="attachment-size"></small>
             </div>
-            <button id="attachment-cancel" class="button subtle icon-button" type="button" aria-label="Remove attached file" title="Remove file">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="m6 6 12 12 M18 6 6 18"/></svg>
-            </button>
+            <button id="attachment-cancel" class="icon-button" type="button" aria-label="Remove attached file" title="Remove file"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
           </div>
           <input id="attachment-input" type="file" hidden disabled>
-          <button id="attachment-button" class="button subtle icon-button" type="button" aria-label="Attach a file" aria-describedby="attachment-help composer-error" title="Attach, paste or drop a file (up to 1 MiB; larger images are reduced)" disabled>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21 11.5-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L15 6.3"/></svg>
-          </button>
-          <span id="attachment-help" class="sr-only">Choose, paste or drop one file up to 1 MiB. Larger JPEG, PNG and WebP images up to 20 MiB are reduced on this device before you send. Add an optional message above the attachment.</span>
-          <button id="emoji-button" class="button subtle icon-button" type="button" aria-label="Emoji" aria-expanded="false" aria-controls="emoji-picker" title="Emoji" disabled>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01" stroke-width="2.25"/></svg>
-          </button>
-          <label class="sr-only" for="message-input">Message</label>
-          <textarea id="message-input" maxlength="16000" rows="2" enterkeyhint="send" aria-describedby="reply-preview composer-help composer-error key-change-warning waiting-notice"
-                    placeholder="Write a message" disabled></textarea>
-          <button id="send-button" class="button primary" type="submit" disabled>Send</button>
+          <div class="composer-field">
+            <button id="attachment-button" class="icon-button" type="button" aria-label="Attach a file" aria-describedby="attachment-help composer-error" title="Attach, paste or drop a file (up to 1 MiB; larger images are reduced)" disabled>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m21 11.5-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L15 6.3"/></svg>
+            </button>
+            <span id="attachment-help" class="sr-only">Choose, paste or drop one file up to 1 MiB. Larger JPEG, PNG and WebP images up to 20 MiB are reduced on this device before you send. Add an optional message above the attachment.</span>
+            <button id="emoji-button" class="icon-button" type="button" aria-label="Emoji" aria-expanded="false" aria-controls="emoji-picker" title="Emoji" disabled>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></svg>
+            </button>
+            <label class="sr-only" for="message-input">Message</label>
+            <textarea id="message-input" maxlength="16000" rows="1" enterkeyhint="send" aria-describedby="reply-preview composer-help composer-error key-change-warning waiting-notice"
+                      placeholder="Write a message" disabled></textarea>
+            <button id="send-button" class="send-button" type="submit" disabled>Send</button>
+          </div>
           <p id="composer-error" class="field-error" role="alert" hidden></p>
-          <small id="composer-help">Enter to send · Shift+Enter for a new line</small>
+          <p id="composer-help" class="composer-help">Encrypted on this device before upload · Enter to send, Shift+Enter for a new line</p>
           <div id="emoji-picker" class="emoji-picker" role="group" aria-label="Emoji picker" hidden>
             <input id="emoji-search" type="search" aria-label="Search emoji" placeholder="Search emoji" maxlength="40" autocomplete="off" spellcheck="false">
             <div id="emoji-categories" class="emoji-categories" role="group" aria-label="Emoji categories"></div>
@@ -149,13 +205,13 @@
             <p id="emoji-status" class="emoji-status" role="status" aria-live="polite"></p>
           </div>
         </form>
-      </section>
-      <section id="pending-sends" class="pending-sends" hidden aria-labelledby="pending-sends-title">
-        <div class="pending-heading">
-          <h3 id="pending-sends-title">Messages needing attention</h3>
-          <button id="retry-pending-sends" class="button subtle" type="button">Try again</button>
+        <div class="drop-overlay" aria-hidden="true">
+          <div>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m21 11.5-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L15 6.3"/></svg>
+            <strong>Drop to attach</strong>
+            <span>One file up to 1 MiB. Larger JPEG, PNG and WebP images are reduced on this device first.</span>
+          </div>
         </div>
-        <ul id="pending-send-list" tabindex="0" aria-label="Messages needing attention"></ul>
       </section>
     </div>
     <div class="notifications">
@@ -164,43 +220,56 @@
     </div>
   </main>
 
-  <dialog id="conversation-details" class="context-dialog" aria-labelledby="details-heading" aria-describedby="key-guidance">
+  <dialog id="conversation-details" class="context-dialog side-panel" aria-labelledby="details-heading" aria-describedby="key-guidance">
     <div class="dialog-heading">
       <h2 id="details-heading">Conversation details</h2>
-      <button id="close-conversation-details" class="button subtle" type="button" autofocus>Close</button>
+      <button id="close-conversation-details" class="icon-button" type="button" aria-label="Close details" autofocus><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="dialog-content">
-      <p id="details-conversation-title" class="muted"></p>
-      <p id="key-guidance" class="muted">To verify someone, compare their fingerprint with them through another trusted channel. First-use key pinning is not identity verification.</p>
-      <div id="participant-keys" class="participant-list"></div>
+      <section aria-labelledby="people-heading">
+        <h3 id="people-heading">People</h3>
+        <p id="details-conversation-title" class="sr-only"></p>
+        <p id="key-guidance" class="muted">To verify someone, compare their fingerprint with them through another trusted channel. First-use key pinning is not identity verification.</p>
+        <div id="participant-keys" class="participant-list"></div>
+      </section>
       <p id="details-copy-status" role="status" hidden></p>
       <div id="details-status" class="toast" role="status" hidden></div>
       <div id="details-error" class="toast error" role="alert" hidden></div>
+      <section aria-labelledby="storage-heading">
+        <h3 id="storage-heading">Where messages live</h3>
+        <dl class="fact-list">
+          <div><dt>On the server</dt><dd>Ciphertext only. Each copy is deleted after delivery, or when it expires (seven days by default).</dd></div>
+          <div><dt>On this device</dt><dd>Encrypted history. Clearing site data deletes it for good.</dd></div>
+        </dl>
+      </section>
     </div>
   </dialog>
 
   <dialog id="message-details" class="context-dialog message-details" aria-labelledby="message-details-heading">
     <div class="dialog-heading">
       <h2 id="message-details-heading">Message details</h2>
-      <button id="close-message-details" class="button subtle" type="button" autofocus>Close</button>
+      <button id="close-message-details" class="icon-button" type="button" aria-label="Close message details" autofocus><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="dialog-content">
-      <p><strong id="message-details-status"></strong> · <time id="message-details-time"></time></p>
+      <p><strong id="message-details-status"></strong> <span class="receipt-time">· <span id="message-details-time-label">sent</span> <time id="message-details-time"></time></span></p>
       <div id="message-details-recipients"></div>
       <p id="message-details-note" class="muted" hidden></p>
     </div>
   </dialog>
 
   <dialog id="image-viewer" class="context-dialog image-viewer" aria-labelledby="image-viewer-heading">
-    <div class="dialog-heading">
+    <div class="viewer-title">
       <h2 id="image-viewer-heading">Image</h2>
-      <div class="viewer-controls">
-        <button id="image-zoom-out" class="button subtle" type="button" aria-label="Zoom out" title="Zoom out (−)" disabled>−</button>
-        <button id="image-zoom-fit" class="button subtle" type="button" aria-label="Fitted to screen" title="Fit to screen (0)" disabled>Fit</button>
-        <button id="image-zoom-in" class="button subtle" type="button" aria-label="Zoom in" title="Zoom in (+)" disabled>+</button>
-        <button id="image-download" class="button subtle" type="button">Download</button>
-        <button id="close-image-viewer" class="button subtle" type="button" autofocus>Close</button>
-      </div>
+      <p id="image-viewer-meta"></p>
+    </div>
+    <div class="viewer-zoom">
+      <button id="image-zoom-out" class="icon-button" type="button" aria-label="Zoom out" title="Zoom out (−)" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 12h12"/></svg></button>
+      <button id="image-zoom-fit" class="button" type="button" aria-label="Fitted to screen" title="Fit to screen (0)" disabled>Fit</button>
+      <button id="image-zoom-in" class="icon-button" type="button" aria-label="Zoom in" title="Zoom in (+)" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 12h12M12 6v12"/></svg></button>
+    </div>
+    <div class="viewer-actions">
+      <button id="image-download" class="icon-button" type="button" aria-label="Download" title="Download"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button>
+      <button id="close-image-viewer" class="icon-button" type="button" aria-label="Close image viewer" title="Close" autofocus><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     </div>
     <div id="image-stage" class="image-stage" tabindex="0" role="group" aria-label="Image. Use arrow keys to scroll when zoomed.">
       <p id="image-viewer-status" class="media-status" role="status"></p>
@@ -208,19 +277,18 @@
     <p id="image-viewer-error" class="field-error viewer-error" role="alert"></p>
   </dialog>
 
-  <dialog id="device-settings" class="context-dialog" aria-labelledby="device-settings-heading">
+  <dialog id="device-settings" class="context-dialog side-panel" aria-labelledby="device-settings-heading">
     <div class="dialog-heading">
       <h2 id="device-settings-heading">Device settings</h2>
-      <button id="close-device-settings" class="button subtle" type="button" autofocus>Close</button>
+      <button id="close-device-settings" class="icon-button" type="button" aria-label="Close" autofocus><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="dialog-content">
+      <div id="device-status" class="toast" role="status" hidden></div>
+      <div id="device-error" class="toast error" role="alert" hidden></div>
       <section aria-labelledby="device-heading">
         <h3 id="device-heading">This device</h3>
-        <p id="identity-label" class="muted">Not signed in</p>
-        <details class="device-id">
-          <summary>Device ID</summary>
-          <code id="device-public-id" tabindex="0">Not signed in</code>
-        </details>
+        <p id="identity-label" class="device-state">Not signed in</p>
+        <p class="device-id">Device ID · <code id="device-public-id" tabindex="0">Not signed in</code></p>
         <p class="muted">Chat history is stored encrypted on this device. Resetting permanently deletes it and this device's keys.</p>
         <button id="reset-button" class="button danger" type="button">Reset device</button>
       </section>
@@ -247,9 +315,8 @@
         <h3 id="security-heading">Security</h3>
         <p>Messages are end-to-end encrypted. Your keys and chat history stay on this device.</p>
         <p class="muted">To verify a contact, compare fingerprints in conversation details through another trusted channel. If a contact's key changes, messaging with them is blocked.</p>
+        <p class="version-line">Web client · <span class="app-version">v{{ app_version }}</span></p>
       </section>
-      <div id="device-status" class="toast" role="status" hidden></div>
-      <div id="device-error" class="toast error" role="alert" hidden></div>
     </div>
   </dialog>
 </body>

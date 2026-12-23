@@ -183,20 +183,39 @@
       return button;
     }
 
-    function categoryButton(label, icon, target) {
+    // Text tabs, as in the rest of the interface; the full section name stays the accessible name.
+    const TAB_LABELS = { recent: "Recent", smileys: "Faces", activities: "Play" };
+
+    function categoryButton(id, label, target) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "emoji-category";
-      button.textContent = icon;
+      button.textContent = TAB_LABELS[id] || label.split(" ")[0];
       button.title = label;
       button.setAttribute("aria-label", label);
       button.addEventListener("click", () => {
         if (search.value) { search.value = ""; showResults(); }
         grid.scrollTop = target.node.offsetTop;
+        markCategory(target);
         focusOption(target.list.firstChild, false);
       });
+      target.button = button;
       return button;
     }
+
+    function markCategory(current) {
+      for (const target of [recentSection, ...sections]) {
+        target.button?.setAttribute("aria-current", String(target === current));
+      }
+    }
+
+    // The underlined tab follows the section at the top of the scrolled grid.
+    grid.addEventListener("scroll", () => {
+      if (!groups || search.value.trim()) return;
+      const reached = [recentSection, ...sections].filter(target => !target.node.hidden
+        && target.node.offsetTop <= grid.scrollTop + 8);
+      markCategory(reached.at(-1) || null);
+    });
 
     function build(loadedGroups) {
       groups = loadedGroups;
@@ -204,15 +223,14 @@
       recentSection = section("recent", "Recently used");
       resultsSection = section("results", "Search results");
       resultsSection.node.hidden = true;
-      recentSection.button = categoryButton("Recently used", "\u{1F552}", recentSection);
-      categories.replaceChildren(recentSection.button);
+      categories.replaceChildren(categoryButton("recent", "Recently used", recentSection));
       recentSection.names = new Map();
       for (const group of groups) {
         const target = section(group.id, group.label);
         target.list.append(...group.items.map(option));
         for (const item of group.items) recentSection.names.set(item.emoji, item);
         sections.push(target);
-        categories.append(categoryButton(group.label, group.icon, target));
+        categories.append(categoryButton(group.id, group.label, target));
       }
       recentChanged = true;
     }

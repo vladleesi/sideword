@@ -4,10 +4,10 @@
 
 ## Upgrade
 
-**Upgrading to 0.26.0 from an older release requires a fresh database, new invites
-and matching client assets.** Only configuration bundle v3 is accepted. HPKE
-uses a new browser store. Earlier history stays in the old store and pending
-v1 messages cannot be delivered. Keep the old database and matching application
+**Upgrading to 0.27.0 from any older release requires a fresh database, new invites
+and matching client assets.** Only configuration bundle v3 is accepted.
+Browser keys and history from 0.26.0 stay readable. Releases before 0.26.0 used
+another browser store: their history stays there and pending v1 messages cannot be delivered. Keep the old database and matching application
 offline if you need that state.
 
 | Deployment | Server state |
@@ -92,6 +92,10 @@ Use the target release's matching code/assets/backup, test offline and follow
 - Route aliases to one process/database. Independent workers do not share connections;
   disable presence across them. Trust only actual proxy IPs in `SIDEWORD_TRUSTED_PROXY_IPS`
   (shared runner) or `FORWARDED_ALLOW_IPS` (Uvicorn/Docker), never `*`.
+- Limits apply per client address, so the proxy must pass the real one. If every user
+  appears under the proxy's address, or many share one NAT, they share
+  `SIDEWORD_MAX_UPLOADS_PER_PEER` (3) and `SIDEWORD_MAX_WS_PER_PEER` (32); buffer request
+  bodies at the proxy or raise both. One IPv6 `/64` counts as one address.
 - Redact invite URLs, request bodies, Authorization, cookies and WS auth at every layer.
   Use `--no-access-log --log-level warning`; WS URLs otherwise reach INFO logs.
 - Set gateway/time/resource limits. Allow send bodies up to 10 MiB, other bodies 2 MiB,

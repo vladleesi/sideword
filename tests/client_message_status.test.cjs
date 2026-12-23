@@ -460,19 +460,19 @@ test('delivery icons use one compact SVG; delivered and read share the same over
   assert.equal(indicator.firstChild.children.length,1);
   await app.run(`processReceipts([receipt,{...receipt,reader_public_id:'peer-b',message_delivery_id:'b'.repeat(32),delivery_id:'d'.repeat(32)}],true)`);
   const svg=indicator.firstChild;
-  assert.equal(indicator.children.length,1);
+  assert.deepEqual(indicator.children,[svg,row.messageFooter.label]);
   assert.equal(svg.tagName,'svg');
-  assert.equal(svg.attributes.get('viewBox'),'0 0 24 18');
+  assert.equal(svg.attributes.get('viewBox'),'0 0 20 12');
   assert.equal(svg.attributes.get('aria-hidden'),'true');
   assert.equal(svg.attributes.get('stroke'),'currentColor');
   assert.equal(svg.children.length,2);
   assert.equal(svg.children.filter(node=>node.tagName==='svg').length,0);
-  assert.deepEqual(svg.children.map(path=>path.attributes.get('d')),['M2 10l5 5L18 4','M13 14l2 2 7-7']);
+  assert.deepEqual(svg.children.map(path=>path.attributes.get('d')),['m1 6.5 4 4 7-9','M9.5 10.5l8-9']);
   await app.run('processReceipts([receipt])');
   assert.equal(indicator.firstChild,svg);
   assert.match(indicator.className,/status-read/);
   assert.match(indicator.attributes.get('aria-label'),/Read by 1 of 2 recipients/);
-  assert.equal(indicator.textContent,'');
+  assert.equal(indicator.textContent,'Read by 1 of 2 recipients');
 });
 
 for (const [locale,timeZone] of [['en-US','America/Los_Angeles'],['de-DE','Europe/Berlin']]) {
@@ -480,7 +480,7 @@ for (const [locale,timeZone] of [['en-US','America/Los_Angeles'],['de-DE','Europ
     const app=await outgoing({locale,timeZone});
     await app.run('accept();'); await app.run('processReceipts([receipt])');
     const row=app.nodes.get('#message-list').firstChild;
-    row.emit('click',{target:row});
+    row.emit('click',{target:row.messageBubble});
     const expected=new Intl.DateTimeFormat(locale,{timeZone,dateStyle:'short',timeStyle:'medium'});
     assert.equal(row.messageHeader.timestamp.title,expected.format(new Date('2026-10-07T11:00:00Z')));
     assert.equal(app.nodes.get('#message-details-time').textContent,row.messageHeader.timestamp.title);
@@ -495,13 +495,13 @@ test('desktop details align below a message and flip above near the bottom while
   const app=await outgoing(); const row=app.nodes.get('#message-list').firstChild;
   const dialog=app.nodes.get('#message-details'); dialog.rect=rectangle(0,0,352,300);
   row.rect=rectangle(700,100,180,60);
-  row.emit('click',{target:row});
+  row.emit('click',{target:row.messageBubble});
   assert.equal(dialog.style.left,'528px'); assert.equal(dialog.style.top,'168px');
   dialog.close(); row.rect=rectangle(950,680,100,60);
-  row.emit('click',{target:row});
+  row.emit('click',{target:row.messageBubble});
   assert.equal(dialog.style.left,'636px'); assert.equal(dialog.style.top,'372px');
   dialog.close(); row.rect=rectangle(0,680,100,60);
-  row.emit('click',{target:row});
+  row.emit('click',{target:row.messageBubble});
   assert.equal(dialog.style.left,'12px'); assert.equal(dialog.style.top,'372px');
   dialog.rect=rectangle(0,0,352,500); dialog.emit('toggle');
   assert.equal(dialog.style.top,'172px');
@@ -510,7 +510,7 @@ test('desktop details align below a message and flip above near the bottom while
 test('desktop details respond to viewport resize, pan, and technical expansion within visible bounds', async () => {
   const app=await outgoing(); const row=app.nodes.get('#message-list').firstChild;
   const dialog=app.nodes.get('#message-details'); dialog.rect=rectangle(0,0,352,700);
-  row.rect=rectangle(850,620,100,60); row.emit('click',{target:row});
+  row.rect=rectangle(850,620,100,60); row.emit('click',{target:row.messageBubble});
   assert.equal(dialog.style.top,'12px');
   app.window.visualViewport.width=500; app.window.visualViewport.height=500;
   app.window.visualViewport.offsetLeft=100; app.window.visualViewport.offsetTop=50;
@@ -544,7 +544,7 @@ test('mobile details reset desktop positioning and use the accessible native she
 test('message details close on one outside click or native Escape while preserving inside interactions', async () => {
   const app=await outgoing(); const row=app.nodes.get('#message-list').firstChild;
   const dialog=app.nodes.get('#message-details');
-  row.emit('click',{target:row});
+  row.emit('click',{target:row.messageBubble});
   dialog.emit('click',{target:dialog,clientX:50,clientY:50}); assert.equal(dialog.open,true);
   dialog.emit('click',{target:app.nodes.get('#message-details-recipients'),clientX:200,clientY:200});
   assert.equal(dialog.open,true);

@@ -1,5 +1,6 @@
 """Client/invite structure, local assets and unchanged admin sign-in."""
 
+import re
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -50,8 +51,11 @@ def test_client_retains_controls_accessibility_and_separate_mobile_views():
         tree.by_id(identifier)
     grid = tree.by_id("client-panel")
     assert grid["attrs"]["data-mobile-view"] == "chats"
+    # Unsent messages sit directly above the composer; the phone list repeats their count.
     pending = tree.by_id("pending-sends")
-    assert pending["parents"][-1] is grid
+    assert pending["parents"][-1] is tree.by_id("conversation")
+    assert tree.by_id("conversation")["parents"][-1] is grid
+    tree.by_id("unsent-summary")
     warning = tree.by_id("key-change-warning")
     assert warning["attrs"]["role"] == "alert"
     assert all(node["tag"] != "dialog" for node in warning["parents"])
@@ -71,7 +75,7 @@ def test_client_retains_controls_accessibility_and_separate_mobile_views():
     assert "waiting-notice" in tree.by_id("message-input")["attrs"]["aria-describedby"].split()
     assert "You're the only person in this conversation." in html
     assert "once someone else joins using a room invite." in html
-    assert "Enter to send · Shift+Enter for a new line" in html
+    assert "Enter to send, Shift+Enter for a new line" in html
     assert tree.by_id("display-name-error")["attrs"]["role"] == "alert"
     assert tree.by_id("error-message")["attrs"]["role"] == "alert"
     for identifier, name in (("device-settings-button", "Device settings"),
@@ -109,14 +113,20 @@ def test_viewport_and_full_technical_value_styles():
     assert ".messenger { position: fixed; top: var(--visual-viewport-offset-top, 0px);" in css
     assert "text-size-adjust: 100%" in css
     assert "touch-action: manipulation" in css
-    assert "grid-template-columns: 280px minmax(0, 1fr)" in css
+    assert "grid-template-columns: 300px minmax(0, 1fr)" in css
     assert '[data-mobile-view="chats"] .conversation { display: none; }' in css
     assert '[data-mobile-view="conversation"] .chat-sidebar { display: none; }' in css
     assert "white-space: pre-wrap" in css
     assert "overflow-wrap: anywhere" in css
     assert "prefers-reduced-motion" in css
     assert 'data-theme="dark"' in css
-    assert "text-overflow: ellipsis" not in css
+    # One-line names and previews may be shortened; fingerprints, IDs and tokens never are.
+    shortened = [line.split("{")[0] for line in css.splitlines()
+                 if "text-overflow: ellipsis" in line]
+    assert shortened
+    assert not any(name in selector for selector in shortened
+                   for name in ("technical", "code", "fingerprint", "device-id", "participant"))
+    assert ".technical-details code.fingerprint { box-sizing: content-box; width: 24ch;" in css
     assert "gradient(" not in css
 
 
@@ -230,53 +240,51 @@ def test_message_details_structure_and_theme_confirmation_styles():
         assert removed not in html
     css = (ROOT / "app/static/client.css").read_text()
     assert ".message-status.status-read { color: var(--signature); }" in css
-    assert "--signature: var(--accent)" in css
+    assert "--signature: var(--accent-foreground)" in css
     assert ".message-details::backdrop" in css
     assert "max-height: 80dvh" in css
     assert "font-family: var(--sans)" in css
 
 
-def test_editorial_message_layout_uses_compact_bubbles_and_integrated_svg_indicators():
+def test_messages_use_one_column_with_status_and_reactions_below_bubbles():
     css = (ROOT / "app/static/client.css").read_text()
-    assert ".message.mine { align-self: flex-end; align-items: flex-end; }" in css
-    assert ".message-header" in css and ".message-sender" in css
-    assert ".message-sender { min-width: 0; font-size: .675rem;" in css
-    assert (".message-header time, .message-separator { flex-shrink: 0; "
-            "color: var(--muted); font-size: .675rem;") in css
-    assert "width: fit-content" in css and "max-width: min(84%, 34rem)" in css
-    assert ".message:has(.attachment-card, .link-card) { max-width: min(84%, 24rem); }" in css
-    assert ".message-content { display: inline; white-space: pre-wrap" in css
-    assert ".message-bubble { position: relative; width: fit-content; min-width: 0;" in css
-    assert '.message.mine .message-content::after { content: ""; display: inline-block;' in css
-    assert "width: calc(28px + .35em); height: 1em;" in css
-    assert ".message-footer { position: absolute;" in css
-    assert "min-height: 20px; margin-top: .1rem" not in css
-    assert "background: var(--mine); padding-bottom:" not in css
+    assert "--column-inset: max(1.5rem, calc((100% - 1080px) / 2));" in css
+    assert ".message-list > :first-child { margin-top: auto; }" in css
+    assert ".message.mine { align-items: flex-end; }" in css
     assert ".message.continuation { margin-top: .25rem; }" in css
+    assert ".message[data-day]::before { content: attr(data-day);" in css
+    assert ("width: fit-content; min-width: 0; max-width: min(78%, var(--bubble-text)); "
+            "padding: .5rem .75rem;") in css
+    # Touch and narrow layouts leave room for the visible action beside each bubble.
+    touch_width = "max-width: min(86%, calc(100% - 50px), var(--bubble-text));"
+    assert css.count(f".message-bubble {{ {touch_width} }}") == 2
+    assert ".message-content { display: block; white-space: pre-wrap" in css
+    assert ".message-meta { display: flex; flex-wrap: wrap;" in css
+    # Status is outside the bubble, so nothing reserves space inside the text any more.
+    assert ".message-content::after" not in css
+    assert '.message-status svg[data-icon="double-check"] { width: 18px; height: 11px; }' in css
 
 
-def test_attachment_cards_use_the_same_text_and_media_spacing_for_both_senders():
+def test_file_cards_and_images_share_one_layout_for_both_senders():
     css = (ROOT / "app/static/client.css").read_text()
-    # The sender-only status spacer must be outranked inside cards (specificity 0,4,1 > 0,3,1).
-    assert ".message.mine .attachment-card > .message-content::after { display: none; }" in css
-    assert "align-items: center; gap: 0 .4rem;" in css
-    assert (".attachment-card > .message-content { grid-column: 1 / -1; grid-row: 1; "
-            "margin-bottom: .4rem; }") in css
-    assert (".attachment-card .media-preview { grid-column: 1 / -1; grid-row: 3; "
-            "margin-top: .4rem;") in css
+    assert ("grid-template-columns: 32px minmax(0, 1fr) 44px; align-items: center; "
+            "column-gap: .75rem;") in css
     assert ".media-preview:empty { display: none; }" in css
-    assert css.index(".attachment-card .media-preview {") < css.index(".media-preview:empty {")
-    assert ".message-status svg { display: block; width: 20px; height: 15px" in css
-    assert ('svg[data-icon="check"], .message-status svg[data-icon="double-check"] '
-            '{ width: 14px; height: 10.5px; }') in css
-    assert "border-radius: 2px" in css
-    assert "border-radius: 3px 3px 0 0" in css
+    assert ".attachment-card .attachment-download { width: 44px; min-height: 44px;" in css
+    # Text, preview and file end at the same edge because the bubble sets the only width.
+    assert (".message-bubble:has(> .link-card), .message-bubble.attachment-card "
+            "{ width: var(--bubble-card); }") in css
+    assert ".link-card { display: block; width: 100%;" in css
+    assert "-webkit-line-clamp: 3; line-clamp: 3;" in css
+    assert "-webkit-line-clamp: 4; line-clamp: 4;" in css
+    # Hard offset shadows only; the interface has no blur, gradients or pictures of people.
+    shadows = [line for line in css.splitlines() if "box-shadow" in line]
+    assert shadows and all("0 var(--surface-alt)" in line or "box-shadow: none" in line
+                           for line in shadows)
     assert "avatar" not in css
-    assert "border-right: 2px solid var(--accent)" not in css
-    assert "box-shadow" not in css
 
 
-def test_client_pages_show_the_application_version_in_the_header_badge():
+def test_client_pages_show_the_application_version_once():
     from app.version import __version__
     with TestClient(create_app(), base_url="https://testserver") as client:
         pages = [client.get("/client").text, client.get("/l").text]
@@ -293,31 +301,21 @@ def test_admin_pages_show_the_application_version_in_the_top_bar():
     assert page.count('class="app-version"') == 1
 
 
-def test_preview_and_media_cards_fill_wide_bubbles_without_widening_them():
-    css = (ROOT / "app/static/client.css").read_text()
-    # Link previews keep one width; the bubble matches it and text wraps inside.
-    assert ".link-card { display: block; width: 20rem; max-width: 100%;" in css
-    assert ".message-bubble:has(> .link-card) { width: calc(20rem + 1.3rem); }" in css
-    assert "width: fit-content; min-width: 16.5rem; max-width: 100%;" in css
-    assert "min-height: 0; width: 0; min-width: 100%;" in css
-    assert "-webkit-line-clamp: 3; line-clamp: 3;" in css
-    assert "-webkit-line-clamp: 4; line-clamp: 4;" in css
-
-
 def test_image_previews_use_a_frame_filling_skeleton_with_reduced_motion_support():
     css = (ROOT / "app/static/client.css").read_text()
     assert (".media-preview > .media-loading { position: relative; align-self: stretch; "
             "flex: 1;") in css
     assert "animation: media-pulse 1.6s ease-in-out infinite;" in css
-    assert ".media-image { animation: media-fade-in .25s ease-out; }" in css
-    assert ("@media (prefers-reduced-motion: reduce) { .media-preview > .media-loading::before, "
-            ".media-image {") in css
+    assert "animation: media-fade-in .25s ease-out; }" in css
+    reduced = css.split("@media (prefers-reduced-motion: reduce)")[1].split("@media")[0]
+    for selector in (".media-preview > .media-loading::before", ".media-image", ".emoji-picker",
+                     ".reaction-picker", ".reply-preview", ".message-bubble.reply-highlight"):
+        assert selector in reduced
     # The glyph is an inline data image, which the client CSP already allows for images.
     assert 'mask: url("data:image/svg+xml,' in css
 
 
 def test_client_pages_share_the_current_stylesheet_and_viewport_fallbacks():
-    import re
     client_html = (ROOT / "app/templates/client.html").read_text()
     landing_html = (ROOT / "app/templates/landing.html").read_text()
     revision = re.search(r"client\.css\?v=(\d+)", client_html)[1]
@@ -331,7 +329,7 @@ def test_client_pages_share_the_current_stylesheet_and_viewport_fallbacks():
             assert any(re.search(r"\d+vh\b", value) for value in earlier), line
 
 
-def test_emoji_picker_is_local_accessible_and_in_the_composer_flow():
+def test_emoji_picker_is_local_accessible_and_follows_the_composer():
     html = (ROOT / "app/templates/client.html").read_text()
     tree = Structure(html)
     form = tree.by_id("message-form")
@@ -366,32 +364,18 @@ def test_emoji_picker_is_local_accessible_and_in_the_composer_flow():
     assert 'credentials: "omit"' in script
 
 
-def test_emoji_layout_keeps_mobile_composer_and_large_emoji_contracts():
+def test_emoji_picker_floats_within_the_visible_area_and_large_emoji_drop_the_bubble():
     css = (ROOT / "app/static/client.css").read_text()
-    assert ".composer { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto;" in css
-    assert ".composer.has-attachment #emoji-button { grid-column: 2; grid-row: 2; }" in css
-    assert ".composer.has-attachment #send-button { grid-column: 4; grid-row: 2;" in css
-    assert (".composer.has-attachment #attachment-button, "
-            ".composer.has-attachment #emoji-button,") in css
-    # In-flow panel: bounded by the visual viewport, scrolls internally, never covers the field.
-    assert ".emoji-picker { grid-column: 1 / -1;" in css
-    assert "height: min(16rem, 40vh); height: min(16rem, 40dvh);" in css
+    # Anchored above the field, so it never covers what is being typed, even with a keyboard open.
+    assert (".emoji-picker { position: absolute; z-index: 3; bottom: calc(100% + 8px); "
+            "left: var(--column-inset);") in css
+    assert ("height: min(22rem, 46vh); height: min(22rem, 46dvh); "
+            "max-height: calc(var(--visual-viewport-height, 100vh) - 7rem);") in css
     assert (".emoji-grid { position: relative; min-height: 0; overflow-y: auto; "
             "overscroll-behavior: contain; }") in css
-    assert ("@media (max-height: 500px) and (max-width: 760px) { "
-            ".emoji-picker { height: 9.5rem; }") in css
-    emoji_section = css.split("/* Emoji picker")[1].split("/* One to three emoji")[0]
-    assert "position: fixed" not in emoji_section
-    # The in-flow panel eases open; reduced motion turns that off.
-    assert "overflow: hidden; animation: emoji-picker-in .16s cubic-bezier(.2, 0, 0, 1); }" in css
-    assert "@keyframes emoji-picker-in { from { height: 0; opacity: 0; } }" in css
-    assert "@media (prefers-reduced-motion: reduce) { .emoji-picker { animation: none; }" in css
+    assert "grid-template-columns: repeat(8, minmax(0, 1fr))" in css
     assert ('.message-bubble.emoji-only, .message.mine .message-bubble.emoji-only { '
             'padding: 0 .1rem; background: transparent;') in css
-    assert '.message-bubble.emoji-only[data-emoji-count="1"] { font-size: 2.75rem; }' in css
-    # Outranks the sender status spacer (0,3,1) so large emoji do not reserve a text line.
-    assert ".message.mine .emoji-only > .message-content::after { display: none; }" in css
-    assert ".emoji-only > .message-footer { position: static;" in css
     assert '--emoji: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;' in css
 
 
@@ -410,28 +394,20 @@ def test_emoji_catalog_is_a_cached_public_static_file_under_the_unchanged_csp():
         "smileys", "nature", "food", "activities", "travel", "objects", "symbols", "flags"]
 
 
-def test_reaction_layout_keeps_status_touch_and_card_contracts():
+def test_reaction_layout_keeps_touch_targets_and_accessible_states():
     css = (ROOT / "app/static/client.css").read_text()
-    # Chips share the last line with the read mark, which keeps its end position and space.
-    assert ".message.mine .has-reactions > .message-content::after { display: none; }" in css
-    assert (".message.mine .has-reactions > .message-reactions "
-            "{ padding-right: calc(28px + .5rem); }") in css
-    assert (".message-bubble.has-reactions > .message-footer { position: absolute; right: .65rem; "
-            "bottom: .45rem; grid-column: auto; grid-row: auto; margin: 0; }") in css
-    assert ".attachment-card > .message-reactions { grid-column: 1 / -1; grid-row: 5; }" in css
-    # The picker floats beside the message instead of resizing the bubble; motion is optional.
+    # The picker floats beside the message instead of resizing the bubble.
     assert ".reaction-picker { position: fixed; z-index: 3;" in css
-    assert "@media (prefers-reduced-motion: reduce) { .reaction-picker { animation: none; }" in css
-    # Touch keeps the actions visible beside bubbles; reply is reached through the reaction bar.
-    assert ("@media (hover: none) { .message-actions { opacity: .7; } "
-            ".reply-action { display: none; } }") in css
-    assert ".message.mine, .message.theirs { max-width: min(calc(100% - 2.5rem), 34rem); }" in css
-    assert (".message.mine:has(.attachment-card, .link-card), "
-            ".message.theirs:has(.attachment-card, .link-card) "
-            "{ max-width: min(calc(100% - 2.5rem), 24rem); }") in css
-    assert ".reaction-option { width: 44px; height: 44px; }" in css
+    assert (".reaction-option { display: grid; place-items: center; "
+            "width: 44px; height: 44px;") in css
+    assert (".reaction-trigger, .reply-action { display: grid; place-items: center; "
+            "width: 44px; height: 44px;") in css
+    # Touch keeps one action visible beside bubbles; reply is reached through the quick bar.
+    touch = css.split("@media (hover: none)")[1].split("@media")[0]
+    assert "opacity: .7" in touch and ".reply-action { display: none; }" in touch
     assert ".reaction-trigger:disabled, .reply-action:disabled { display: none; }" in css
     assert '.reaction-chip[aria-pressed="true"], .reaction-option[aria-pressed="true"]' in css
+    assert '.reaction-chip.reaction-unsent::after { content: "not sent"; }' in css
     script = (ROOT / "app/static/client.js").read_text()
     assert "innerHTML" not in script and "insertAdjacentHTML" not in script
 
@@ -447,16 +423,54 @@ def test_reply_preview_and_quote_keep_composer_and_card_layouts():
     order = [node["attrs"].get("id") for node in tree.nodes]
     assert order.index("reply-preview") < order.index("message-input")
     css = (ROOT / "app/static/client.css").read_text()
-    # The preview takes the first composer row; attached files move down beneath it.
-    assert "#reply-preview { grid-column: 1 / -1; grid-row: 1; }" in css
-    assert ".composer.has-reply.has-attachment #attachment-preview { grid-row: 2; }" in css
-    assert ".composer.has-reply.has-attachment #message-input," in css
-    # In file cards the quote comes first and every other row shifts down by one.
-    assert ".attachment-card > .reply-quote { grid-column: 1 / -1; grid-row: 1; }" in css
-    assert ".attachment-card.has-reply > .message-content { grid-row: 2; }" in css
-    assert (".attachment-card.has-reply:not(.has-reactions) > .message-footer "
-            "{ grid-row: 6; }") in css
-    assert ".reply-quote-text { -webkit-line-clamp: 2; line-clamp: 2; }" in css
-    assert ("@media (prefers-reduced-motion: reduce) { .reply-preview { animation: none; } "
-            ".message-bubble.reply-highlight { animation: none; "
-            "outline-color: var(--accent); } }") in css
+    assert ".reply-quote-text { display: -webkit-box;" in css
+    assert "-webkit-line-clamp: 2; line-clamp: 2;" in css
+    assert ".reply-quote.reply-unavailable { border-left-color: var(--control-border);" in css
+
+
+def test_controls_added_by_the_redesign_are_labelled_and_reachable():
+    tree = Structure((ROOT / "app/templates/client.html").read_text())
+    for node in tree.nodes:
+        if node["tag"] == "button":
+            assert node["attrs"]["type"] in {"button", "submit"}
+        if "icon-button" in node["attrs"].get("class", "").split():
+            assert node["attrs"]["aria-label"]
+        if node["tag"] == "svg":
+            assert node["attrs"]["aria-hidden"] == "true"
+    # The key warning is announced from outside any dialog, next to the way to resolve it.
+    banner = tree.by_id("key-banner")
+    assert "hidden" in banner["attrs"]
+    assert banner in tree.by_id("key-change-warning")["parents"]
+    assert banner in tree.by_id("compare-fingerprints")["parents"]
+    for identifier in ("verification-chip", "compare-fingerprints"):
+        assert tree.by_id(identifier)["attrs"]["aria-controls"] == "conversation-details"
+    # Appearance and device reset stay reachable before a conversation is open.
+    gate = tree.by_id("gate-settings-button")
+    assert gate["attrs"]["aria-controls"] == "device-settings"
+    assert tree.by_id("client-panel") not in gate["parents"]
+    # Every token pair used for text keeps a contrast ratio of at least 4.5 to 1.
+    css = (ROOT / "app/static/client.css").read_text()
+    light = css.split(":root {")[1].split("}")[0]
+    dark = css.split('[data-theme="dark"] {')[1].split("}")[0]
+    tokens = {name: dict(re.findall(r"--([a-z-]+): (#[0-9A-F]{6});", block))
+              for name, block in (("light", light), ("dark", dark))}
+    tokens["dark"] = tokens["light"] | tokens["dark"]
+    for name, values in tokens.items():
+        for text, backgrounds in {
+            "text": ("bg", "surface", "surface-alt"), "muted": ("bg", "surface", "surface-alt"),
+            "accent-foreground": ("bg", "surface"), "success": ("bg", "surface"),
+            "mine-text": ("mine",), "mine-muted": ("mine",),
+            "accent-text": ("accent", "accent-hover"),
+        }.items():
+            for background in backgrounds:
+                assert contrast(values[text], values[background]) >= 4.5, (name, text, background)
+
+
+def contrast(first, second):
+    def luminance(color):
+        channels = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+        linear = [value / 12.92 if value <= .04045 else ((value + .055) / 1.055) ** 2.4
+                  for value in channels]
+        return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2]
+    lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
+    return (lighter + .05) / (darker + .05)

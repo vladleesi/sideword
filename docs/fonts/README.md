@@ -6,9 +6,9 @@ They come from `packages/plex-sans/fonts/split/woff2/` and
 `packages/plex-mono/fonts/split/woff2/` at the same revision as the complete fonts.
 Copyright 2017 IBM Corp.; Reserved Font Name "Plex". See [SIL OFL 1.1](OFL.txt).
 
-`site.css` uses Latin1 subsets for English text and loads the medium Pi subsets
-only for the right and northeast arrows. Font preloads in `index.html` match the
-Latin1 files used above the fold. When adding characters outside these ranges,
+`site.css` uses the complete regular face for body text, Latin1 subsets for the other
+weights, and the medium Pi subsets only for the right and northeast arrows. Font
+preloads in `index.html` match the files used above the fold. When adding characters outside these ranges,
 include the appropriate upstream subset and its Unicode range.
 
 Keep the complete fonts: the bundled web client's font assets share their contents.

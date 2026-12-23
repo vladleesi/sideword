@@ -12,7 +12,7 @@ function client(shared = {}) {
   require('./load_protocol.cjs')(context);
   vm.runInContext(fs.readFileSync('app/static/client.js', 'utf8')
     .replace(/start\(\)\.catch[^\n]+/, ''), context);
-  vm.runInContext('renderMessages = () => {};', context);
+  vm.runInContext('renderMessages = queueChatListRefresh = () => {};', context);
   return code => vm.runInContext(code, context);
 }
 
@@ -23,7 +23,7 @@ function inviteClient() {
   const run = client({ document: {
     querySelector(selector) {
       if (!nodes.has(selector)) nodes.set(selector, {
-        value: '', hidden: false, disabled: false,
+        value: '', hidden: false, disabled: false, dataset: {},
         addEventListener(event, handler) { handlers.set(`${selector}:${event}`, handler); },
         classList: { toggle() {} }, setAttribute(name, value) { this[name] = value; }, focus() {},
         querySelector() { return this; },

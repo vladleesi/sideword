@@ -83,7 +83,7 @@ for (const [protocol, host, scheme] of [
     assert.deepEqual(JSON.parse(ws.sent[0]), {
       type: 'auth', token: 'not-for-display', presence: true,
     });
-    assert.equal(app.nodes.get('#connection-label').textContent, 'Polling');
+    assert.equal(app.nodes.get('#connection-label').textContent, 'Updates may be delayed');
   });
 }
 
@@ -126,7 +126,7 @@ test('failed connections back off with bounded jitter and reset after verified i
     ws.emit('message', { data: JSON.stringify({ type: 'hello', user: 'me', backlog: {} }) });
     await app.run('inboundQueue');
     assert.equal(app.run('reconnectAttempts'), 0);
-    assert.equal(app.nodes.get('#connection-label').textContent, 'Live');
+    assert.equal(app.nodes.get('#connection-label').textContent, 'Connected');
     ws.emit('close');
     assert.ok(app.timeouts.get(app.run('reconnectTimer')).delay <= 1000);
   }
@@ -190,7 +190,7 @@ test('obsolete socket events and heartbeat callbacks cannot affect a replacement
   assert.equal(app.run('socket'), current);
   assert.equal(current.closeCalls, 0);
   assert.equal(app.run('reconnectTimer'), null);
-  assert.equal(app.nodes.get('#connection-label').textContent, 'Live');
+  assert.equal(app.nodes.get('#connection-label').textContent, 'Connected');
   assert.equal(app.run('errors.length'), 0);
 });
 
@@ -206,7 +206,7 @@ test('hello identity mismatch rejects backlog and preserves saved credentials', 
   assert.equal(app.run('socket'), null);
   assert.equal(app.run('identity === savedDevice'), true);
   assert.equal(app.run('identity.token'), 'not-for-display');
-  assert.equal(app.nodes.get('#connection-label').textContent, 'Polling');
+  assert.equal(app.nodes.get('#connection-label').textContent, 'Updates may be delayed');
   assert.match(app.run('errors[0]'), /different device/);
   assert.equal(app.run('errors[0].includes("other-device")'), false);
 });
@@ -220,14 +220,14 @@ test('Live waits for roster and backlog processing, and failed initialization st
   ws.emit('open');
   ws.emit('message', { data: JSON.stringify({ type: 'hello', user: 'me', backlog: {} }) });
   await Promise.resolve();
-  assert.equal(app.nodes.get('#connection-label').textContent, 'Polling');
+  assert.equal(app.nodes.get('#connection-label').textContent, 'Updates may be delayed');
   app.run('finishRoster()');
   await Promise.resolve();
   await Promise.resolve();
-  assert.equal(app.nodes.get('#connection-label').textContent, 'Polling');
+  assert.equal(app.nodes.get('#connection-label').textContent, 'Updates may be delayed');
   app.run('finishBacklog()');
   await app.run('inboundQueue');
-  assert.equal(app.nodes.get('#connection-label').textContent, 'Live');
+  assert.equal(app.nodes.get('#connection-label').textContent, 'Connected');
 
   app.run(`disconnectSocket(); loadChats = async () => { throw new ClientError('Roster unavailable'); };
     connectSocket();`);
@@ -236,7 +236,7 @@ test('Live waits for roster and backlog processing, and failed initialization st
   await app.run('inboundQueue');
   await Promise.resolve();
   assert.equal(app.run('socket'), null);
-  assert.equal(app.nodes.get('#connection-label').textContent, 'Polling');
+  assert.equal(app.nodes.get('#connection-label').textContent, 'Updates may be delayed');
   assert.ok(app.run('reconnectTimer'));
 });
 
@@ -251,7 +251,7 @@ test('old queued hello cannot mark a replacement live after delayed roster loadi
   app.run('disconnectSocket(); connectSocket(); finishRoster();');
   await app.run('inboundQueue');
   assert.notEqual(app.run('socket'), old);
-  assert.equal(app.nodes.get('#connection-label').textContent, 'Polling');
+  assert.equal(app.nodes.get('#connection-label').textContent, 'Updates may be delayed');
   assert.equal(app.run('incoming.length'), 0);
 });
 

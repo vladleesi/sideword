@@ -313,13 +313,14 @@ test('own messages keep status and details; cards and links never open details',
   const app = previewClient();
   app.run('globalThis.detailsOpened = 0; showMessageDetails = () => { detailsOpened++; };');
   const row = renderLink(app, 'read https://example.com/a', 'x', 'mine', senderPreview());
-  assert.equal(row.messageBubble.children.at(-1), row.messageFooter);
+  assert.equal(row.messageMeta.children.at(-1), row.messageFooter);
+  assert.equal(row.children.at(-1), row.messageMeta);
   row.emit('click', { target: anchorsOf(row.messageContent)[0] });
   row.emit('click', { target: row.linkCard.children[0].children[0].children[1] });
+  row.emit('click', { target: row }); // Empty space beside the bubble.
   assert.equal(app.run('detailsOpened'), 0);
   row.emit('click', { target: row.messageContent });
   assert.equal(app.run('detailsOpened'), 1);
-  assert.equal(row.messageBubble.attributes.get('has-link-extras'), true);
   assert.equal(calls(app).length, 0);
 });
 

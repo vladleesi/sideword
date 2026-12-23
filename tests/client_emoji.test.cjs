@@ -332,11 +332,12 @@ test('category buttons jump to their section and clear an active search', async 
   ui.search.value = 'cat';
   ui.search.emit('input');
   const button = ui.categories.children.find(node => node.getAttribute('aria-label') === 'Flags');
-  assert.equal(button.textContent, '🏳️');
+  assert.equal(button.textContent, 'Flags');
   assert.equal(button.emit('mousedown').defaultPrevented, false);
   button.emit('click');
   assert.equal(ui.search.value, '');
   assert.equal(ui.grid.scrollTop, 1234);
+  assert.equal(button.getAttribute('aria-current'), 'true');
   assert.equal(flags.children[1].children[0].tabIndex, 0);
 });
 

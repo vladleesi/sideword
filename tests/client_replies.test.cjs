@@ -105,7 +105,7 @@ test('replying to a received message previews it, sends the reference and quotes
   assert.equal(original.replyAction.attributes.get('aria-label'), 'Reply');
   original.replyAction.emit('click', { stopPropagation() {} });
   assert.equal(app.nodes.get('#reply-preview').hidden, false);
-  assert.equal(app.nodes.get('#message-form').attributes.get('has-reply'), true);
+  assert.equal(app.nodes.get('#reply-preview').hidden, false);
   assert.equal(app.nodes.get('#reply-preview-name').textContent, 'Alex');
   assert.equal(app.nodes.get('#reply-preview-excerpt').textContent, 'Lunch at noon?');
   assert.equal(app.document.activeElement, app.nodes.get('#message-input'));
@@ -120,7 +120,7 @@ test('replying to a received message previews it, sends the reference and quotes
   assert.deepEqual(quoteOf(replyRow), { name: 'Alex', text: 'Lunch at noon?', note: null, disabled: 'false' });
   assert.equal(replyRow.replyQuote.parent, replyRow.messageBubble);
   assert.equal(replyRow.messageBubble.children.indexOf(replyRow.replyQuote) < replyRow.messageBubble.children.indexOf(replyRow.messageContent), true);
-  assert.equal(replyRow.messageBubble.attributes.get('has-reply'), true);
+  assert.ok(replyRow.messageBubble.children.includes(replyRow.replyQuote));
 });
 
 test('attachment messages can be replied to and can carry replies; quotes never nest', async () => {

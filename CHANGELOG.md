@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.27.0 — 2026-12-23
+
+### Backend
+
+- Limit each client address to three request bodies still being uploaded and 32 WebSocket connections, so one slow or hostile peer cannot occupy every shared slot. Configure with `SIDEWORD_MAX_UPLOADS_PER_PEER` and `SIDEWORD_MAX_WS_PER_PEER`.
+- Count a whole IPv6 `/64` network as one address for request, login, upload and connection limits.
+- Take the same time to reject an unknown admin name as a wrong password, and derive separate keys for CSRF tokens and login limits from the server secret.
+- Close WebSockets that send binary or malformed frames with code 1008 instead of failing with an internal error.
+- Accept only common web text encodings when reading pages for link previews.
+- Send a Content Security Policy with admin pages, and `nosniff` and frame denial with every response.
+- Release the database connection before sending a WebSocket backlog, so slow readers no longer hold pooled connections.
+- Load chat lists and sessions with fewer queries, answer quota checks from new indexes, and send live messages and presence updates to several recipients at once.
+
+### Web
+
+- Redesign the messenger for desktop and phones: conversation rows show the latest message, its time and unread count; dates separate days; delivery status is written out below each message.
+- Mark a participant's key as verified after comparing fingerprints. The mark stays on this device, applies only to that exact key and never overrides the block on a changed key.
+- Name the participant whose key changed and open their fingerprint for comparison from the warning.
+- Show when the device is offline, count unsent messages in the conversation list and offer Try again on failed messages.
+- Show the sender's file name on file cards, with unsafe characters removed.
+- Explain joining, reconnecting and unreadable device storage on separate screens; unreadable storage never offers a new join.
+- Offer a reload when an invite cannot be checked.
+- Open message details from the message itself rather than the empty space beside it.
+- Redesign the project website with an example conversation, a plain summary of what the server can see, and Docker and Python instructions side by side.
+
 ## 0.26.0 — 2026-11-29
 
 ### Backend

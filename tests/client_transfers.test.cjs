@@ -57,7 +57,7 @@ test('metadata and text remain durable and ACKed while a media download is stall
   const node = app.nodes.get('#message-list').children[0];
   assert.equal(node.messageContent.textContent,'Caption <script>');
   assert.equal(node.messageContent.children.length,0);
-  assert.equal(node.messageBubble.textContent.includes('synthetic-private-name'),false);
+  assert.equal(node.messageBubble.textContent.includes('synthetic-private-name'),true);
   assert.match(node.messageBubble.textContent,/Waiting for media/);
   let resolve, started;
   const waiting = new Promise(done=>{started=done;});

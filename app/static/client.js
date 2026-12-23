@@ -88,6 +88,13 @@ const elements = {
   imageZoomOut: document.querySelector("#image-zoom-out"),
   imageZoomFit: document.querySelector("#image-zoom-fit"),
   waitingNotice: document.querySelector("#waiting-notice"),
+  setupLead: document.querySelector("#setup-lead"),
+  reconnectButton: document.querySelector("#reconnect-session"),
+  useNewInvite: document.querySelector("#use-new-invite"),
+  verificationChip: document.querySelector("#verification-chip"),
+  composerHelp: document.querySelector("#composer-help"),
+  attachmentCaption: document.querySelector("#attachment-caption"),
+  attachmentType: document.querySelector("#attachment-type"),
 };
 
 let selectedFile = null;
@@ -188,6 +195,12 @@ const presenceByChat = new Map();
 let presenceUntil = 0;
 let presenceTimer = null;
 let followResizedMessages = true;
+// Public ID -> fingerprint this device's user confirmed in person. It only labels a peer: pinning
+// and blocking never depend on it, and it stops counting as soon as the peer's key differs.
+let verifiedPeers = new Map();
+// Dialog -> the control that opened it, so closing returns focus there.
+const dialogOpeners = new Map();
+let chatListRefreshQueued = false;
 
 elements.messageList.addEventListener("scroll", () => {
   if (!conversationVisible() || document.visibilityState !== "visible") return;
@@ -244,16 +257,21 @@ updateWorkspaceViewport();
 // Native modal dialogs provide focus containment and Escape handling.
 function bindDialog(dialog, openButton, closeButton) {
   closeOnBackdrop(dialog);
-  openButton.addEventListener("click", () => {
-    if (!dialog.open) dialog.showModal();
-    refreshVisibleReads();
-  });
+  openButton.addEventListener("click", () => openDialog(dialog, openButton));
   closeButton.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
-    const target = openButton === elements.detailsButton && elements.clientPanel.hidden
-      ? elements.inviteToken : openButton;
+    const opener = dialogOpeners.get(dialog) || openButton;
+    dialogOpeners.delete(dialog);
+    const target = dialog === elements.detailsDialog && elements.clientPanel.hidden
+      ? setupFocusTarget() : opener;
     target.focus({ preventScroll: true });
   });
+}
+
+function openDialog(dialog, opener) {
+  dialogOpeners.set(dialog, opener);
+  if (!dialog.open) dialog.showModal();
+  refreshVisibleReads();
 }
 
 function closeOnBackdrop(dialog) {
@@ -268,8 +286,21 @@ bindDialog(elements.detailsDialog, elements.detailsButton,
   document.querySelector("#close-conversation-details"));
 bindDialog(elements.deviceDialog, document.querySelector("#device-settings-button"),
   document.querySelector("#close-device-settings"));
+document.querySelector("#gate-settings-button").addEventListener("click", event => {
+  openDialog(elements.deviceDialog, event.currentTarget);
+});
+elements.verificationChip.addEventListener("click", () => openDialog(elements.detailsDialog, elements.verificationChip));
+document.querySelector("#compare-fingerprints").addEventListener("click", event => {
+  // Show the changed participant's fingerprint straight away.
+  const chat = chats.find(candidate => candidate.id === selectedChatId);
+  for (const peer of chat?.participants || []) {
+    if (peer.key_changed && participantNodes.has(peer.public_id)) participantNodes.get(peer.public_id).node.open = true;
+  }
+  openDialog(elements.detailsDialog, event.currentTarget);
+});
 document.querySelector("#close-message-details").addEventListener("click", () => elements.messageDetails.close());
 elements.messageDetails.addEventListener("close", () => {
+  markDetailsMessage(false);
   openMessageDetails = null;
   const fallback = elements.messageInput.disabled ? elements.conversationTitle : elements.messageInput;
   const target = messageDetailsTrigger?.isConnected === false ? fallback : messageDetailsTrigger;
@@ -410,9 +441,9 @@ function renderPresence() {
   const states = chat.participants.map(peer => participantPresence(chat.id, peer.public_id));
   const known = states.length > 0 && !states.includes("unknown")
     && presenceByChat.get(chat.id)?.members.size === states.length;
-  elements.participantCount.textContent = known
-    ? `${states.filter(state => state === "online").length} of ${states.length} online`
-    : `${states.length} participant${states.length === 1 ? "" : "s"} · Presence unknown`;
+  const alone = !chat.participants.some(peer => peer.public_id !== identity?.publicId);
+  elements.participantCount.textContent = chat.closed_at || alone ? ""
+    : known ? onlineLabel(chat, states) : "Presence unknown";
   for (const peer of chat.participants) {
     const item = participantNodes.get(peer.public_id);
     if (!item) continue;
@@ -420,6 +451,17 @@ function renderPresence() {
     item.presence.className = `participant-presence ${state}`;
     item.presence.textContent = state === "unknown" ? "Presence unknown" : state === "online" ? "Online" : "Offline";
   }
+}
+
+// Names one or two other people; larger groups and phones get a count that includes this device.
+function onlineLabel(chat, states) {
+  const online = chat.participants.filter((peer, index) => states[index] === "online"
+    && peer.public_id !== identity?.publicId);
+  if (!online.length) return "No one else online";
+  if (online.length > 2 || mobileWorkspace()) {
+    return `${states.filter(state => state === "online").length} of ${states.length} online`;
+  }
+  return `${online.map(peer => peer.display_name?.trim() || "Participant").join(" and ")} online`;
 }
 
 function clearPresence() {
@@ -481,17 +523,24 @@ function renderParticipantDetails(chat) {
       const feedback = document.querySelector("#details-copy-status");
       const id = publicDetail("Public ID", peer.public_id, feedback);
       const fingerprint = publicDetail("Fingerprint", "", feedback);
+      fingerprint.code.className = "fingerprint";
       values.append(id.term, id.description, fingerprint.term, fingerprint.description);
       node.append(summary, values);
-      item = { node, name, state, fingerprint, presence };
+      item = { node, name, state, fingerprint, presence, verify: null };
+      if (peer.public_id !== identity?.publicId) {
+        item.verify = verificationControl(peer.public_id);
+        node.append(item.verify.node);
+      }
       participantNodes.set(peer.public_id, item);
     }
     const own = peer.public_id === identity?.publicId;
-    item.name.textContent = `${peer.display_name?.trim() || "Unnamed participant"}${own ? " (this device)" : ""}`;
-    // Only states that need attention are shown; routine pinned keys stay quiet.
-    item.state.textContent = peer.key_changed ? "Key changed · messaging blocked"
-      : !peer.local_fingerprint ? "Key not checked" : "";
-    item.state.className = `key-state${peer.key_changed ? " changed" : ""}`;
+    item.name.textContent = peer.display_name?.trim() || "Unnamed participant";
+    const verified = peerVerified(peer);
+    item.state.textContent = peer.key_changed ? "Key changed · messaging blocked" : own ? "This device"
+      : !peer.local_fingerprint ? "Key not checked" : verified ? "Verified" : "Not verified";
+    item.state.className = `key-state${peer.key_changed ? " changed" : own || !peer.local_fingerprint ? ""
+      : verified ? " verified" : " unverified"}`;
+    if (item.verify) updateVerificationControl(item.verify, peer, verified);
     item.fingerprint.code.textContent = peer.local_fingerprint || "not checked";
     item.fingerprint.copy.disabled = !peer.local_fingerprint;
     if (elements.participantKeys.children[index] !== item.node) {
@@ -499,6 +548,87 @@ function renderParticipantDetails(chat) {
     }
   }
   renderPresence();
+}
+
+function verifiedPeerKey(publicId) {
+  return `verified:${identity.publicKey}:${publicId}`;
+}
+
+// A mark counts only for the exact fingerprint that was compared, and never after a key change.
+function peerVerified(peer) {
+  return Boolean(peer.local_fingerprint && !peer.key_changed
+    && verifiedPeers.get(peer.public_id) === peer.local_fingerprint);
+}
+
+function verificationControl(publicId) {
+  const node = document.createElement("div");
+  node.className = "participant-verify";
+  const guidance = document.createElement("p");
+  const note = document.createElement("p");
+  note.className = "verified-note";
+  note.textContent = "Verified on this device.";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "button";
+  button.addEventListener("click", () => setPeerVerified(publicId)
+    .catch(error => showToast(errorMessage(error), true)));
+  node.append(guidance, note, button);
+  return { node, guidance, note, button };
+}
+
+function updateVerificationControl(control, peer, verified) {
+  const name = peer.display_name?.trim() || "this participant";
+  control.guidance.textContent = `Read this fingerprint to ${name} over a call or in person. It has to match what their device shows for them.`;
+  control.guidance.hidden = Boolean(verified || peer.key_changed);
+  control.note.hidden = !verified;
+  control.button.hidden = Boolean(peer.key_changed || !peer.local_fingerprint);
+  control.button.textContent = verified ? "Remove verification" : "It matches, mark verified";
+}
+
+async function setPeerVerified(publicId) {
+  const find = () => chats.flatMap(chat => chat.participants).find(peer => peer.public_id === publicId);
+  const peer = find();
+  if (!peer?.local_fingerprint || peer.key_changed) return;
+  const fingerprint = peerVerified(peer) ? null : peer.local_fingerprint;
+  await putDatabaseValue(verifiedPeerKey(publicId), fingerprint);
+  verifiedPeers.set(publicId, fingerprint);
+  selectChat(selectedChatId);
+  showToast(fingerprint ? "Marked as verified on this device." : "Verification removed.");
+}
+
+// Marks are optional labels: if they cannot be read, everyone simply shows as not verified.
+async function readVerifiedPeers(publicIds) {
+  const marks = new Map();
+  if (!publicIds.length) return marks;
+  try {
+    const database = await openDatabase();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, "readonly");
+      const store = transaction.objectStore(STORE_NAME);
+      for (const publicId of publicIds) {
+        const request = store.get(verifiedPeerKey(publicId));
+        request.onsuccess = () => {
+          if (typeof request.result === "string") marks.set(publicId, request.result);
+        };
+      }
+      transaction.oncomplete = () => { database.close(); resolve(); };
+      transaction.onabort = transaction.onerror = () => { database.close(); reject(transaction.error); };
+    });
+  } catch { return new Map(); }
+  return marks;
+}
+
+function renderVerification(chat) {
+  const chip = elements.verificationChip;
+  const peers = (chat?.participants || []).filter(peer => peer.public_id !== identity?.publicId);
+  chip.hidden = !peers.length || Boolean(chat.closed_at);
+  if (chip.hidden) return;
+  const changed = chat.participants.some(peer => peer.key_changed);
+  const verified = peers.filter(peerVerified).length;
+  chip.dataset.state = changed ? "changed" : verified === peers.length ? "verified" : "partial";
+  document.querySelector("#verification-label").textContent = changed ? "Key changed"
+    : peers.length === 1 ? (verified ? "Key verified" : "Key not verified")
+    : verified === peers.length ? "All keys verified" : `${verified} of ${peers.length} keys verified`;
 }
 
 // Only locally written explanations may reach the UI; request bodies and raw
@@ -814,6 +944,7 @@ async function loadStoredHistory() {
     entries.sort(compareHistoryEntries);
   }
   if (selectedChanged) renderMessages();
+  queueChatListRefresh();
 }
 
 function showToast(message, isError = false) {
@@ -966,7 +1097,7 @@ async function invalidateSession(reason = "Session expired") {
   selectedChatId = null;
   disconnectSocket();
   updateIdentityUi();
-  elements.inviteToken.focus();
+  setupFocusTarget().focus();
   throw new SessionExpiredError(`${reason}. Chat is paused; your local keys and saved messages are kept.`);
 }
 
@@ -1094,7 +1225,9 @@ async function appendMessage(chatId, entry, persist = true, render = true) {
   entries.sort(compareHistoryEntries);
   messagesByChat.set(chatId, entries);
   indexMessageMetadata(chatId, entry);
-  if (render && selectedChatId === chatId) renderMessages();
+  if (!render) return;
+  if (selectedChatId === chatId) renderMessages();
+  queueChatListRefresh();
 }
 
 function serverTimestamp(value) {
@@ -1369,42 +1502,108 @@ function messageDisplayTime(chatId, entry) {
   return acceptance?.createdAt || historyTimestamp(entry);
 }
 
+// The order messages are shown in; the conversation list previews the last one.
+function compareTimelineEntries(chatId, left, right) {
+  return messageDisplayTime(chatId, left) - messageDisplayTime(chatId, right)
+    || compareHistoryEntries(left, right);
+}
+
+function sameDay(left, right) {
+  return new Date(left).toDateString() === new Date(right).toDateString();
+}
+
+function formatWith(formatters, key, options, value) {
+  if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(undefined, options));
+  return formatters.get(key).format(new Date(value));
+}
+
+// Whole calendar days between a time and now; negative for the future (clock differences).
+function daysAgo(value) {
+  const start = time => { const day = new Date(time); return Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()); };
+  return Math.round((start(Date.now()) - start(value)) / 86400000);
+}
+
+function dayLabel(value, formatters) {
+  const age = daysAgo(value);
+  if (age === 0) return "Today";
+  if (age === 1) return "Yesterday";
+  if (age > 1 && age < 7) return formatWith(formatters, "weekday", { weekday: "long" }, value);
+  return formatWith(formatters, "date", { day: "numeric", month: "long", year: "numeric" }, value);
+}
+
+// The first message of each day carries the date; the stylesheet draws it above the message.
+function updateDayLabel(node, chatId, entry, previous, formatters) {
+  const time = messageDisplayTime(chatId, entry);
+  const starts = time > 0 && (!previous || !sameDay(time, messageDisplayTime(chatId, previous)));
+  const label = starts ? dayLabel(time, formatters) : "";
+  if ((node.dataset.day || "") === label) return;
+  if (label) node.dataset.day = label;
+  else delete node.dataset.day;
+}
+
 function groupedWithPrevious(chatId, entry, previous) {
   if (!previous || !["mine", "theirs"].includes(entry.kind) || entry.kind !== previous.kind) return false;
   const sender = messageSenderId(chatId, entry);
-  const elapsed = messageDisplayTime(chatId, entry) - messageDisplayTime(chatId, previous);
+  const time = messageDisplayTime(chatId, entry), before = messageDisplayTime(chatId, previous);
   return Boolean(sender && sender === messageSenderId(chatId, previous)
-    && elapsed >= 0 && elapsed <= 5 * 60 * 1000);
+    && time - before >= 0 && time - before <= 5 * 60 * 1000 && sameDay(time, before));
 }
 
 function deliveryIcon(status) {
   const kind = status === "delivered" || status === "read" ? "double-check"
     : status === "sent" ? "check" : status === "sending" ? "clock" : "warning";
-  const paths = {
-    check: ["M6 9l5 5L19 3"],
-    "double-check": ["M2 10l5 5L18 4", "M13 14l2 2 7-7"],
-    clock: ["M12 3a6 6 0 1 0 0 12a6 6 0 1 0 0-12", "M12 5v4l3 2"],
-    warning: ["M12 2l10 14H2Z", "M12 7v4", "M12 13h.01"],
-  };
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 18");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("focusable", "false");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
+  const [viewBox, width, ...paths] = {
+    check: ["0 0 12 12", "1.8", "m1 6.5 4 4 6-9"],
+    "double-check": ["0 0 20 12", "1.8", "m1 6.5 4 4 7-9", "M9.5 10.5l8-9"],
+    clock: ["0 0 24 24", "2", "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M12 7v5l3 2"],
+    warning: ["0 0 24 24", "2", "M12 3 2 21h20Z", "M12 10v5", "M12 18v.5"],
+  }[kind];
+  const svg = strokeIcon(paths, { viewBox, "stroke-width": width });
   svg.dataset.icon = kind;
-  for (const definition of paths[kind]) {
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", definition);
-    svg.append(path);
-  }
   return svg;
 }
 
-function updateMessageFooter(node, chatId, entry) {
+// Fixed decorative geometry only; message data never enters SVG attributes.
+function strokeIcon(paths, attributes = {}) {
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [name, value] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+    "stroke-width": "1.5", "stroke-linecap": "round", "stroke-linejoin": "round",
+    "aria-hidden": "true", focusable: "false", ...attributes })) {
+    icon.setAttribute(name, value);
+  }
+  for (const definition of paths) {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", definition);
+    icon.append(path);
+  }
+  return icon;
+}
+
+// Delivery status and reactions share one row below the bubble.
+function messageMetaRow(node) {
+  if (!node.messageMeta) {
+    node.messageMeta = document.createElement("div");
+    node.messageMeta.className = "message-meta";
+    node.append(node.messageMeta);
+    messageResizeObserver?.observe(node.messageMeta);
+  }
+  return node.messageMeta;
+}
+
+function unobserveMessageSize(node) {
+  messageResizeObserver?.unobserve(node.messageBubble);
+  if (node.messageMeta) messageResizeObserver?.unobserve(node.messageMeta);
+}
+
+// The time belongs to the shown state: when it was sent, delivered to everyone, or read.
+function deliveryTime(state) {
+  if (state.status === "sent") return state.timestamp;
+  const field = { delivered: "deliveredAt", read: "readAt" }[state.status];
+  const times = field ? state.states.map(peer => peer[field]).filter(Number.isFinite) : [];
+  return times.length ? Math.max(...times) : null;
+}
+
+function updateMessageFooter(node, chatId, entry, formatters) {
   if (entry.kind !== "mine") return;
   let footer = node.messageFooter;
   if (!footer) {
@@ -1416,21 +1615,33 @@ function updateMessageFooter(node, chatId, entry) {
     footer.indicator.addEventListener("click", event => {
       event.stopPropagation(); showMessageDetails(chatId, entry, footer.indicator);
     });
+    footer.label = document.createElement("span");
     footer.append(footer.indicator);
     node.messageFooter = footer;
-    node.messageBubble.append(footer);
+    messageMetaRow(node).append(footer);
   }
   const state = outgoingStatus(chatId, entry);
   const status = entry.attachment ? messageStatusLabel(state).replace(/^Read/, "Card viewed") : messageStatusLabel(state);
-  const label = `${status}. Open message details`;
+  const time = state.status === "read" && !/^(?:Read|Card viewed)$/.test(status) ? null : deliveryTime(state);
   footer.indicator.className = `message-status status-${state.status}`;
-  footer.indicator.setAttribute("aria-label", label);
-  footer.indicator.title = label;
+  footer.indicator.setAttribute("aria-label", `${status}. Open message details`);
+  footer.indicator.title = state.accepted ? `Sent ${displayTimestamp(state.timestamp, true, formatters)}` : status;
+  footer.label.textContent = time ? `${status} · ${displayTimestamp(time, false, formatters)}` : status;
   const icon = deliveryIcon(state.status);
   if (footer.indicator.dataset.icon !== icon.dataset.icon) {
-    footer.indicator.replaceChildren(icon);
+    footer.indicator.replaceChildren(icon, footer.label);
     footer.indicator.dataset.icon = icon.dataset.icon;
   }
+  const retryable = state.status === "failed" && !chats.find(chat => chat.id === chatId)?.closed_at;
+  if (retryable && !footer.retry) {
+    footer.retry = document.createElement("button");
+    footer.retry.type = "button";
+    footer.retry.className = "button";
+    footer.retry.textContent = "Try again";
+    footer.retry.addEventListener("click", event => { event.stopPropagation(); retryPendingSends(); });
+    footer.append(footer.retry);
+  }
+  if (footer.retry) footer.retry.hidden = !retryable;
 }
 
 // Reactions travel as encrypted `reaction` messages to every other participant. Each names its
@@ -1510,15 +1721,7 @@ function keepComposerFocus(event) {
 }
 
 function reactionIcon() {
-  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  for (const [name, value] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-    "stroke-width": "1.5", "stroke-linecap": "round", "aria-hidden": "true", focusable: "false" })) {
-    icon.setAttribute(name, value);
-  }
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", "M20.5 11.5a8.5 8.5 0 1 1-8-8.5 M8.5 14a4.5 4.5 0 0 0 7 0 M9 9.5h.01 M15 9.5h.01 M19 2v6 M16 5h6");
-  icon.append(path);
-  return icon;
+  return strokeIcon(["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M8.5 14a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"]);
 }
 
 const REACTION_ANIMATION_MS = 160;
@@ -1554,7 +1757,7 @@ function updateReactionChip(chip, emoji, group, available) {
   if (chip.reactionCount.textContent !== String(group.names.length)) chip.reactionCount.textContent = String(group.names.length);
 }
 
-// Reactions share the bubble's last line with the delivery status, so they never need their own row.
+// Chips share the row below the bubble with the delivery status.
 function updateReactions(node, chatId, entry) {
   const target = messageReference(entry);
   if (!target) return;
@@ -1579,7 +1782,7 @@ function updateReactions(node, chatId, entry) {
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", "Reactions");
     row.hidden = true;
-    node.messageBubble.insertBefore(row, node.messageFooter || null);
+    messageMetaRow(node).insertBefore(row, node.messageFooter || null);
     const reply = document.createElement("button");
     reply.type = "button";
     reply.className = "reply-action";
@@ -1684,6 +1887,7 @@ function animateReactionChange(node, change) {
 
 function updateReactionLayout(node) {
   const active = !node.reactionRow.hidden;
+  node.messageMeta.hidden = !active && !node.messageFooter;
   if (node.reactionLayout === active) return;
   node.reactionLayout = active;
   node.messageBubble.classList.toggle("has-reactions", active);
@@ -1716,7 +1920,9 @@ function reactionPickerControl() {
   const reply = document.createElement("button");
   reply.type = "button";
   reply.className = "reaction-reply";
-  reply.textContent = "Reply";
+  const replyLabel = document.createElement("span");
+  replyLabel.textContent = "Reply";
+  reply.append(replyIcon(), replyLabel);
   reply.addEventListener("click", event => {
     event.stopPropagation();
     const host = reactionPicker.host;
@@ -1867,7 +2073,6 @@ function renderReplyPreview() {
   if (visible !== replyPreviewShown) {
     replyPreviewShown = visible;
     elements.replyPreview.hidden = !visible;
-    elements.messageForm.classList.toggle("has-reply", visible);
   }
   if (!visible) return;
   const original = messagesByChat.get(selectedChatId)?.find(entry => entry.id === draft.entryId);
@@ -1876,15 +2081,7 @@ function renderReplyPreview() {
 }
 
 function replyIcon() {
-  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  for (const [name, value] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-    "stroke-width": "1.5", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false" })) {
-    icon.setAttribute(name, value);
-  }
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", "M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11");
-  icon.append(path);
-  return icon;
+  return strokeIcon(["M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6"]);
 }
 
 // The quoted block above a reply's text or attachment. It resolves within this chat only.
@@ -1916,7 +2113,6 @@ function updateReplyQuote(node, chatId, entry, entriesById) {
       showReplyOriginal(node);
     });
     node.messageBubble.insertBefore(quote, node.messageContent);
-    node.messageBubble.classList.toggle("has-reply", true);
     node.replyQuote = quote;
   }
   const quote = node.replyQuote;
@@ -1974,7 +2170,7 @@ function updateMessageHeader(node, chatId, entry, previous, timestampFormatters)
   header.hidden = grouped && Math.floor(timestamp / 60000)
     === Math.floor(messageDisplayTime(chatId, previous) / 60000);
   node.setAttribute("aria-label", `Message from ${header.sender.textContent}`);
-  updateMessageFooter(node, chatId, entry);
+  updateMessageFooter(node, chatId, entry, timestampFormatters);
 }
 
 function detailsParticipantLabel(chatId, publicId) {
@@ -1994,6 +2190,7 @@ function refreshMessageDetails() {
   document.querySelector("#message-details-status").textContent = entry.attachment
     ? messageStatusLabel(state).replace(/^Read/, "Card viewed") : messageStatusLabel(state);
   document.querySelector("#message-details-time").textContent = displayTimestamp(state.timestamp, true);
+  document.querySelector("#message-details-time-label").textContent = state.accepted ? "sent" : "saved";
   const groups = document.querySelector("#message-details-recipients");
   groups.replaceChildren();
   // Each recipient appears once; only "Read by" shows when empty, so lists never contradict.
@@ -2080,7 +2277,8 @@ function positionMessageDetails() {
   const bottom = top + (viewport?.height || window.innerHeight) - 24;
   dialog.style.maxWidth = `${Math.max(0, right - left)}px`;
   dialog.style.maxHeight = `${Math.max(0, bottom - top)}px`;
-  const box = messageDetailsTrigger.getBoundingClientRect();
+  // A message row spans the whole column; the panel belongs beside its bubble.
+  const box = (messageDetailsTrigger.messageBubble || messageDetailsTrigger).getBoundingClientRect();
   const rect = dialog.getBoundingClientRect();
   const below = box.bottom + 8;
   const preferredTop = below + rect.height <= bottom ? below : box.top - rect.height - 8;
@@ -2088,8 +2286,16 @@ function positionMessageDetails() {
   dialog.style.top = `${Math.max(top, Math.min(preferredTop, bottom - rect.height))}px`;
 }
 
+// Outlines the message whose details are open.
+function markDetailsMessage(open) {
+  const node = openMessageDetails && renderedMessages.get(openMessageDetails.entry.id);
+  node?.messageBubble.classList.toggle("details-open", open);
+}
+
 function showMessageDetails(chatId, entry, trigger) {
+  markDetailsMessage(false);
   openMessageDetails = { chatId, entry };
+  markDetailsMessage(true);
   messageDetailsTrigger = trigger;
   refreshMessageDetails();
   const dialog = elements.messageDetails;
@@ -2113,23 +2319,20 @@ function renderMessages(openAtLatest = false) {
     visibleMessageNodes.clear();
     refreshVisibleReads();
     closeReactionPicker();
-    for (const node of renderedMessages.values()) messageResizeObserver?.unobserve(node.messageBubble);
+    for (const node of renderedMessages.values()) unobserveMessageSize(node);
     list.replaceChildren();
     renderedMessages.clear();
     renderedChatId = selectedChatId;
   }
   const entries = [...(messagesByChat.get(selectedChatId) || [])]
-    .filter(entry => !hiddenMessageEntry(entry)).sort((left, right) => {
-      return messageDisplayTime(selectedChatId, left) - messageDisplayTime(selectedChatId, right)
-        || compareHistoryEntries(left, right);
-    });
+    .filter(entry => !hiddenMessageEntry(entry)).sort((left, right) => compareTimelineEntries(selectedChatId, left, right));
   // Replies resolve against this chat's visible messages only.
   const entriesById = new Map(entries.map(entry => [entry.id, entry]));
   if (!entries.length) {
     mediaPreviews?.clear();
     releaseAllLinkPreviews();
     if (list.firstChild && !renderedMessages.size) return;
-    for (const node of renderedMessages.values()) messageResizeObserver?.unobserve(node.messageBubble);
+    for (const node of renderedMessages.values()) unobserveMessageSize(node);
     list.replaceChildren();
     renderedMessages.clear();
     const empty = document.createElement("p");
@@ -2144,7 +2347,7 @@ function renderMessages(openAtLatest = false) {
     if (!keys.has(key)) {
       node.releaseMedia?.();
       releaseLinkPreview(node);
-      messageResizeObserver?.unobserve(node.messageBubble);
+      unobserveMessageSize(node);
       node.remove();
       messageVisibilityObserver?.unobserve(node);
       visibleMessageNodes.delete(node);
@@ -2164,6 +2367,7 @@ function renderMessages(openAtLatest = false) {
       if (existing.messageText !== messageTextContent) renderMessageText(existing, messageTextContent);
       else updateLinkPreview(existing, true); // A preview that arrived after the message.
       if (entry.attachment) updateAttachmentCard(existing);
+      updateDayLabel(existing, selectedChatId, entry, previous, timestampFormatters);
       updateMessageHeader(existing, selectedChatId, entry, previous, timestampFormatters);
       updateReactions(existing, selectedChatId, entry);
       updateReplyQuote(existing, selectedChatId, entry, entriesById);
@@ -2204,13 +2408,17 @@ function renderMessages(openAtLatest = false) {
       download.type = "button";
       const info = document.createElement("div");
       info.className = "attachment-info";
+      const name = document.createElement("span");
+      name.className = "attachment-name";
+      name.textContent = SidewordProtocol.safeDownloadName(entry.attachment.name);
+      name.title = name.textContent;
       const size = document.createElement("small");
       size.className = "attachment-size";
       size.textContent = `${IMAGE_TYPES.includes(entry.attachment.mime) ? "Image" : "File"} · ${fileSize(entry.attachment.size)}`;
       const state = document.createElement("small");
       state.className = "attachment-state";
       state.setAttribute("role", "status");
-      info.append(size, state);
+      info.append(name, size, state);
       download.className = "button subtle attachment-download";
       const downloadLabel = document.createElement("span");
       downloadLabel.className = "sr-only";
@@ -2230,7 +2438,7 @@ function renderMessages(openAtLatest = false) {
       const tile = document.createElement("span");
       tile.className = "file-tile";
       tile.setAttribute("aria-hidden", "true");
-      tile.append(fileIcon());
+      tile.append(fileTypeLabel(entry.attachment.name));
       bubble.append(tile, info, download, error);
       const preview = document.createElement("div");
       preview.className = "media-preview";
@@ -2241,6 +2449,7 @@ function renderMessages(openAtLatest = false) {
     renderMessageText(message, messageTextContent);
     message.append(bubble);
     messageResizeObserver?.observe(bubble);
+    updateDayLabel(message, chatId, entry, previous, timestampFormatters);
     updateMessageHeader(message, chatId, entry, previous, timestampFormatters);
     updateReactions(message, chatId, entry);
     updateReplyQuote(message, chatId, entry, entriesById);
@@ -2248,7 +2457,8 @@ function renderMessages(openAtLatest = false) {
       message.tabIndex = 0;
       message.setAttribute("aria-haspopup", "dialog");
       message.addEventListener("click", event => {
-        if (event.target?.tagName === "BUTTON" || event.target?.closest?.("a, button")
+        // The row spans the column; only the bubble itself opens details.
+        if (event.target === message || event.target?.tagName === "BUTTON" || event.target?.closest?.("a, button")
           || window.getSelection()?.toString()) return;
         showMessageDetails(chatId, entry, message);
       });
@@ -2311,9 +2521,12 @@ function updateAttachmentCard(node) {
   const ready = entry.attachment.type === "attachment";
   const failure = mediaFailures.get(entry.id) || entry.mediaTransfer;
   const upload = entry.kind === "mine" && mediaUploadStates.get(metadataKey(selectedChatId, entry.clientMessageId));
-  const label = ready ? upload || "Saved on this device" : failure?.attempts >= 6 ? "Unavailable · Retry download"
+  const failed = !ready && failure?.attempts >= 6;
+  const label = ready ? upload || "Saved on this device" : failed ? "Unavailable · Retry download"
     : failure?.active ? "Downloading…" : "Waiting for media…";
   if (ui.state.textContent !== label) ui.state.textContent = label;
+  // The ordinary state stays available to assistive technology without repeating it on every card.
+  ui.state.className = `attachment-state${failed ? " failed" : ready && !upload ? " quiet" : ""}`;
   ui.download.disabled = !ready && Boolean(failure?.active);
   ui.download.title = ready ? "Download file" : "Retry media download";
   ui.download.setAttribute("aria-label", ready ? "Download attachment" : "Retry media download");
@@ -2414,11 +2627,6 @@ function updateLinkWarning(message) {
     message.linkWarning.textContent = text;
     message.messageContent.after(message.linkWarning);
   }
-  updateLinkLayout(message);
-}
-
-function updateLinkLayout(message) {
-  message.messageBubble.classList.toggle("has-link-extras", Boolean(message.linkWarning || message.linkCard));
 }
 
 function previewableLink(link) {
@@ -2667,7 +2875,6 @@ function placeLinkCard(message, link, created) {
   if (created.url) linkPreviewUrls.set(message, created.url);
   message.linkCard = created.card;
   (message.linkWarning || message.messageContent).after(created.card);
-  updateLinkLayout(message);
 }
 
 function showLinkPreview(message, link, preview) {
@@ -2730,7 +2937,6 @@ function releaseLinkPreview(message) {
   if (!message.linkCard) return;
   message.linkCard.remove();
   message.linkCard = null;
-  updateLinkLayout(message);
 }
 
 function releaseAllLinkPreviews() {
@@ -2877,6 +3083,9 @@ async function openImageViewer(entry, trigger) {
   releaseViewerImage();
   Object.assign(imageViewer, { entry, chatId: selectedChatId, trigger, zoom: 1 });
   elements.imageViewerError.textContent = "";
+  document.querySelector("#image-viewer-heading").textContent = SidewordProtocol.safeDownloadName(entry.attachment.name);
+  document.querySelector("#image-viewer-meta").textContent =
+    `From ${entry.kind === "mine" ? "you" : messageSenderName(selectedChatId, entry)} · ${fileSize(entry.attachment.size)} · shown on this device only`;
   elements.imageViewerStatus.className = "media-status media-loading";
   elements.imageViewerStatus.textContent = "Loading image…";
   layoutImageViewer();
@@ -2950,27 +3159,109 @@ function chatName(chat) {
   return peers.map((peer) => peer.display_name || peer.public_id).join(", ") || "Waiting for peer";
 }
 
+// One letter per word, two at most, by code point so nothing is split.
+function chatInitials(name) {
+  return name.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0] || "").join("").toUpperCase() || "?";
+}
+
+function latestEntry(chatId) {
+  let latest = null;
+  for (const entry of messagesByChat.get(chatId) || []) {
+    if (!hiddenMessageEntry(entry) && (!latest || compareTimelineEntries(chatId, latest, entry) < 0)) latest = entry;
+  }
+  return latest;
+}
+
+// Messages from others that this device has not shown yet. Closed chats never confirm reading.
+function unreadCount(chat) {
+  if (chat.closed_at) return 0;
+  const pending = pendingReadsByChat.get(chat.id);
+  let count = 0;
+  for (const entry of messagesByChat.get(chat.id) || []) {
+    if (entry.kind !== "theirs") continue;
+    const references = [...(deliveryReferences.get(entry.id)?.values() || [])];
+    if (references.length && references.every(reference => !acknowledgedReads.has(reference.delivery_id)
+        && !pending?.has(reference.delivery_id))) count++;
+  }
+  return count;
+}
+
+function chatPreview(chat, entry) {
+  if (chat.participants.some(peer => peer.key_changed)) return "Key changed · messaging blocked";
+  if (chat.closed_at) return "Closed · history kept on this device";
+  if (!entry) return chat.participants.length > 1 ? "No messages yet" : "Waiting for others to join";
+  if (entry.kind === "system") return replySummary(entry);
+  const author = entry.kind === "mine" ? "You: "
+    : chat.chat_type === "group" ? `${messageSenderName(chat.id, entry)}: ` : "";
+  return author + replySummary(entry);
+}
+
+function chatListTime(value, formatters) {
+  const age = daysAgo(value);
+  if (age <= 0) return displayTimestamp(value, false, formatters);
+  return age < 7 ? formatWith(formatters, "short-weekday", { weekday: "short" }, value)
+    : formatWith(formatters, "short-date", { day: "numeric", month: "short" }, value);
+}
+
+// Several changes in one step (a decrypted batch, a status update) redraw the list once.
+function queueChatListRefresh() {
+  if (chatListRefreshQueued) return;
+  chatListRefreshQueued = true;
+  void Promise.resolve().then(() => { chatListRefreshQueued = false; renderChats(); });
+}
+
 function renderChats() {
   const focusedChatId = document.activeElement?.dataset?.chatId;
+  document.querySelector("#chats-heading").textContent = chats.length ? `Conversations · ${chats.length}` : "Conversations";
   elements.chatList.replaceChildren();
   if (!chats.length) {
     const empty = document.createElement("p");
     empty.className = "empty-state";
-    empty.textContent = "No chats yet. Activate an invite.";
+    empty.textContent = "No conversations yet. Open an invite link to join one.";
     elements.chatList.append(empty);
+    renderEmptyWorkspace();
     return;
   }
+  const formatters = new Map();
   for (const chat of chats) {
+    const name = chatName(chat);
+    const entry = latestEntry(chat.id);
+    const unread = unreadCount(chat);
     const button = document.createElement("button");
     button.type = "button";
-    button.className = `chat-button${chat.id === selectedChatId ? " active" : ""}`;
+    button.className = ["chat-button", chat.id === selectedChatId && "active", unread && "unread",
+      chat.participants.some(peer => peer.key_changed) && "key-changed", chat.closed_at && "closed"].filter(Boolean).join(" ");
     button.dataset.chatId = String(chat.id);
     button.setAttribute("aria-current", chat.id === selectedChatId ? "true" : "false");
+    const tile = document.createElement("span");
+    tile.className = "chat-tile";
+    tile.setAttribute("aria-hidden", "true");
+    tile.textContent = chatInitials(name);
+    const row = document.createElement("span");
+    row.className = "chat-row";
     const title = document.createElement("strong");
-    title.textContent = chatName(chat);
-    const detail = document.createElement("span");
-    detail.textContent = `${chat.closed_at ? "Closed · " : ""}${chat.chat_type} · ${chat.participants.length} participant${chat.participants.length === 1 ? "" : "s"}`;
-    button.append(title, detail);
+    title.textContent = name;
+    title.title = name;
+    const time = document.createElement("time");
+    const timestamp = entry ? messageDisplayTime(chat.id, entry) : 0;
+    if (timestamp > 0) {
+      time.textContent = chatListTime(timestamp, formatters);
+      time.dateTime = new Date(timestamp).toISOString();
+    }
+    const preview = document.createElement("span");
+    preview.className = "chat-preview";
+    preview.textContent = chatPreview(chat, entry);
+    row.append(title, time, preview);
+    if (unread) {
+      const badge = document.createElement("span");
+      badge.className = "chat-badge";
+      const label = document.createElement("span");
+      label.className = "sr-only";
+      label.textContent = " unread";
+      badge.append(unread > 99 ? "99+" : String(unread), label);
+      row.append(badge);
+    }
+    button.append(tile, row);
     button.addEventListener("click", () => {
       elements.clientPanel.dataset.mobileView = "conversation";
       selectChat(chat.id, mobileWorkspace());
@@ -2980,12 +3271,43 @@ function renderChats() {
         else elements.conversationTitle.focus({ preventScroll: true });
       }
     });
-    const row = document.createElement("div");
-    row.setAttribute("role", "listitem");
-    row.append(button);
-    elements.chatList.append(row);
+    const item = document.createElement("div");
+    item.setAttribute("role", "listitem");
+    item.append(button);
+    elements.chatList.append(item);
     if (focusedChatId === String(chat.id)) button.focus({ preventScroll: true });
   }
+  renderEmptyWorkspace();
+}
+
+// Without an open conversation the main area says what to do next.
+function renderEmptyWorkspace() {
+  const selected = chats.some(chat => chat.id === selectedChatId);
+  elements.conversation.classList.toggle("no-chat", !selected);
+  document.querySelector("#empty-workspace").hidden = selected;
+  if (selected) return;
+  const waiting = chats.map(unreadCount).filter(Boolean);
+  const unread = waiting.reduce((total, count) => total + count, 0);
+  document.querySelector("#empty-status").textContent = !chats.length ? "This device is ready"
+    : unread ? `${unread} unread in ${waiting.length} conversation${waiting.length === 1 ? "" : "s"}` : "No unread messages";
+  document.querySelector("#empty-heading").textContent = chats.length ? "Choose a conversation" : "Nothing here yet.";
+  document.querySelector("#empty-text").textContent = chats.length
+    ? "Your messages are decrypted and kept on this device only."
+    : "Sideword is invite-only. Open an invite link from the person who runs this server, or paste the token here.";
+  document.querySelector("#enter-invite").hidden = chats.length > 0;
+}
+
+function conversationKindLabel(chat) {
+  if (!chat) return "Conversation";
+  const people = `${chat.participants.length} ${chat.participants.length === 1 ? "person" : "people"}`;
+  if (chat.closed_at) return `Closed · Saved history · ${people}`;
+  return `${chat.chat_type} · ${chat.participants.length > 1 ? people : "only you so far"}`;
+}
+
+function keyWarningText(chat) {
+  const names = chat.participants.filter(peer => peer.key_changed).map(peer => peer.display_name?.trim());
+  const owner = names.length === 1 && names[0] ? `${names[0]}'s` : "A participant's";
+  return `${owner} encryption key no longer matches the fingerprint saved on this device. Sending and decryption are blocked. Keep this device's history.`;
 }
 
 function selectChat(chatId, openAtLatest = false) {
@@ -2996,21 +3318,23 @@ function selectChat(chatId, openAtLatest = false) {
   if (elements.imageViewer.open && imageViewer.chatId !== chatId) elements.imageViewer.close();
   if (changedChat) requestedPreview = null;
   const chat = chats.find((candidate) => candidate.id === chatId);
-  elements.conversationKind.textContent = chat?.closed_at
-    ? "Closed · Saved history" : chat?.chat_type || "Conversation";
+  elements.conversationKind.textContent = conversationKindLabel(chat);
   elements.conversationTitle.textContent = chat ? chatName(chat) : "No conversation selected";
   elements.detailsButton.disabled = !chat;
   const changedKey = Boolean(chat?.participants.some(item => item.key_changed));
+  document.querySelector("#key-banner").hidden = !changedKey;
   elements.keyWarning.hidden = !changedKey;
-  const warningText = changedKey
-    ? "KEY CHANGED; blocked. A participant's encryption key changed and no longer matches the fingerprint saved on this device. Sending and decryption are blocked. Keep this device's history."
-    : "";
+  const warningText = changedKey ? keyWarningText(chat) : "";
   if (elements.keyWarning.textContent !== warningText) elements.keyWarning.textContent = warningText;
   renderParticipantDetails(chat);
+  renderVerification(chat);
   const hasPeers = Boolean(chat?.participants.some(item => item.public_id !== identity.publicId));
   const waitingForPeer = Boolean(chat && !chat.closed_at && !changedKey && !hasPeers);
   const canSend = Boolean(chat && !chat.closed_at && !changedKey && hasPeers);
   elements.waitingNotice.hidden = !waitingForPeer;
+  // A closed conversation keeps its history; a notice takes the composer's place.
+  elements.messageForm.hidden = Boolean(chat?.closed_at);
+  document.querySelector("#closed-notice").hidden = !chat?.closed_at;
   elements.messageInput.disabled = !canSend;
   elements.messageInput.placeholder = waitingForPeer ? "Waiting for another participant…" : "Write a message";
   elements.sendButton.disabled = !canSend || sendingMessage || composerPreview.optimizing;
@@ -3019,17 +3343,19 @@ function selectChat(chatId, openAtLatest = false) {
   emojiPicker?.setEnabled(canSend);
   renderReplyPreview();
   elements.messageInput.hidden = false;
-  elements.messageForm.classList.toggle("has-attachment", Boolean(selectedFile));
   elements.sendButton.textContent = sendingMessage ? "Sending…" : composerPreview.optimizing ? "Reducing…"
     : selectedFile ? "Send file" : "Send";
   elements.attachmentButton.setAttribute("aria-label", selectedFile ? "Replace attached file" : "Attach a file");
-  document.querySelector("#composer-help").textContent = chat?.closed_at
+  elements.composerHelp.classList.toggle("blocked", changedKey);
+  elements.composerHelp.textContent = chat?.closed_at
     ? "Conversation closed. Saved history is kept; messaging is paused."
     : changedKey ? "Messaging is blocked because a participant's encryption key changed."
     : waitingForPeer ? "Sending is unavailable until another participant joins."
     : !chat ? "Select a conversation to send a message."
-    : selectedFile ? "Add a message or choose Send file to send the attachment on its own."
-    : "Enter to send · Shift+Enter for a new line";
+    : sendingMessage ? "Sending…"
+    : composerPreview.optimizing ? "Larger images are reduced before you send."
+    : selectedFile ? "Add a message, or send the attachment on its own."
+    : "Encrypted on this device before upload · Enter to send, Shift+Enter for a new line";
   renderChats();
   renderMessages(openAtLatest);
   if (canSend && changedChat && !elements.clientPanel.hidden
@@ -3046,19 +3372,66 @@ function updateIdentityUi() {
   elements.clientPanel.hidden = !active;
   if (!active && elements.detailsDialog.open) elements.detailsDialog.close();
   if (!active && elements.imageViewer.open) elements.imageViewer.close();
-  document.querySelector("#reconnect-session").hidden = invitePending || active || !identity?.suspendedToken;
+  if (!active) setSetupGate(!invitePending && identity?.suspendedToken ? "returning" : "join");
+  elements.reconnectButton.hidden = invitePending || active || !identity?.suspendedToken;
   updateConnectionState(false);
   if (active) renderMessages();
 }
 
+// The setup panel shows one of three gates: join with an invite, return to a saved session, or a
+// storage problem, where joining again must not be offered because it could replace saved keys.
+function setSetupGate(gate) {
+  const invited = Boolean((elements.inviteToken.value || "").trim());
+  const [status, heading, lead] = {
+    join: invited
+      ? ["Invite opened", "You are invited to a private chat.", "No account, no install. Pick a name for this chat and join from this browser."]
+      : ["Join a conversation", "Join with an invite", "Paste the invite token you were given and pick a name for this chat. No account, no install."],
+    returning: ["Saved session found", "Pick up where you left off.", "This browser has a saved session and its encrypted history. Reconnect to continue."],
+    storage: ["Device data", "Saved keys could not be read.", "The browser could not read your saved chat keys from site storage. Chat is paused so the wrong identity is never used."],
+  }[gate];
+  elements.setupPanel.dataset.gate = gate;
+  document.querySelector("#setup-status").textContent = status;
+  document.querySelector("#setup-heading").textContent = heading;
+  elements.setupLead.textContent = lead;
+  elements.activationForm.hidden = gate !== "join";
+  document.querySelector("#join-facts").hidden = gate !== "join";
+  elements.useNewInvite.hidden = gate !== "returning";
+  document.querySelector("#session-note").hidden = gate !== "returning";
+  document.querySelector("#storage-note").hidden = gate !== "storage";
+  // A link already carries the token; it stays one tap away instead of taking the first field.
+  document.querySelector("#invite-token-details").open = !invited;
+}
+
+function setupFocusTarget() {
+  return elements.setupPanel.dataset?.gate === "returning" ? elements.reconnectButton : elements.inviteToken;
+}
+
+function showInviteForm() {
+  elements.setupPanel.hidden = false;
+  elements.clientPanel.hidden = true;
+  setSetupGate("join");
+  elements.reconnectButton.hidden = true;
+  elements.inviteToken.focus({ preventScroll: true });
+}
+
+elements.useNewInvite.addEventListener("click", showInviteForm);
+document.querySelector("#enter-invite").addEventListener("click", showInviteForm);
+document.querySelector("#reload-page").addEventListener("click", () => window.location.reload());
+// A required token inside closed details could not be focused by the browser's own validation.
+elements.inviteToken.addEventListener("invalid", () => { document.querySelector("#invite-token-details").open = true; });
+document.querySelector("#gate-host").textContent = globalThis.window?.location?.host || "";
+
 function updateConnectionState(connected) {
   if (!connected) clearPresence();
   const active = Boolean(!invitePending && hasBrowserSession() && identity?.publicId);
-  elements.connectionState.classList.toggle("online", active && connected);
+  const offline = globalThis.navigator?.onLine === false;
+  const state = !active || offline ? "offline" : connected ? "online" : "delayed";
+  elements.connectionState.className = `status-dot ${state}`;
+  elements.clientPanel.classList.toggle("offline", offline);
   elements.identityLabel.textContent = active
     ? (connected ? "Connected" : "Connected · updates may be delayed")
     : "Not signed in";
-  elements.connectionLabel.textContent = active ? (connected ? "Live" : "Polling") : "Offline";
+  elements.connectionLabel.textContent = { offline: "Offline", online: "Connected", delayed: "Updates may be delayed" }[state];
   elements.devicePublicId.textContent = identity?.publicId || "Not signed in";
 }
 
@@ -3079,6 +3452,8 @@ async function loadChats() {
     for (const peer of chat.participants) participants.push(await observePeerKey(peer));
     checkedChats.push({ ...chat, participants });
   }
+  const marks = await readVerifiedPeers([...new Set(checkedChats.flatMap(chat => chat.participants)
+    .map(peer => peer.public_id).filter(id => id !== data.user.public_id))]);
   identity.publicId = data.user.public_id;
   identity.retryWindowSeconds = data.send_retry_window_seconds;
   if (!Number.isSafeInteger(data.receipt_retention_seconds) || data.receipt_retention_seconds <= 0) {
@@ -3089,6 +3464,7 @@ async function loadChats() {
   messageProfileReady = true;
   await writeIdentity(identity);
   chats = checkedChats;
+  verifiedPeers = marks;
   if (selectedChatId && !chats.some((chat) => chat.id === selectedChatId)) {
     selectedChatId = null;
     if (mobileWorkspace()) {
@@ -3617,7 +3993,6 @@ const refresh = synchronize;
 function showNameError() {
   const error = document.querySelector("#display-name-error");
   error.textContent = "Enter your name (1–64 characters).";
-  error.style.color = "var(--danger)";
   error.hidden = false;
   elements.displayName.setAttribute("aria-invalid", "true");
   elements.displayName.focus();
@@ -3812,14 +4187,21 @@ async function renderOutbox() {
   }
   list.replaceChildren(...rows);
   panel.hidden = rows.length === 0;
+  const many = rows.length !== 1;
+  document.querySelector("#pending-sends-title").textContent = `${rows.length} message${many ? "s need" : " needs"} attention`;
+  document.querySelector("#unsent-count").textContent = `${rows.length} message${many ? "s" : ""} not sent.`;
+  document.querySelector("#unsent-summary").hidden = rows.length === 0;
 }
 
-document.querySelector("#retry-pending-sends").addEventListener("click", () => {
+function retryPendingSends() {
   mediaFailures.clear();
   for (const entries of messagesByChat.values()) for (const entry of entries) entry.mediaTransfer = null;
   scheduleMediaTransfers();
   void synchronize();
-});
+}
+
+document.querySelector("#retry-pending-sends").addEventListener("click", retryPendingSends);
+document.querySelector("#unsent-retry").addEventListener("click", retryPendingSends);
 
 async function persistOutbox(record, prefix = "outbox", removeKey = null) {
   if (!identity.storageKey) throw new ClientError("This device is missing the encryption key for its saved outgoing messages.");
@@ -3970,31 +4352,20 @@ function payloadEntry(payload) {
   return payload.preview ? { text: payload.text, preview: payload.preview, ...reply } : { text: payload.text, ...reply };
 }
 
-function fileIcon() {
-  // Fixed decorative geometry only; file content and MIME never enter the DOM.
-  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  for (const [name, value] of Object.entries({viewBox: "0 0 24 24", fill: "none",
-    stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round", "stroke-linejoin": "round",
-    "aria-hidden": "true", focusable: "false", class: "file-icon"})) {
-    icon.setAttribute(name, value);
-  }
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z M14 2v6h6 M8 13h8 M8 17h5");
-  icon.append(path);
-  return icon;
+// The name comes from the sender: only a short alphanumeric ending is shown on the tile.
+function fileType(name) {
+  return /\.([a-z0-9]{1,4})$/i.exec(name || "")?.[1].toUpperCase() || "FILE";
+}
+
+function fileTypeLabel(name) {
+  const label = document.createElement("span");
+  label.className = "file-type";
+  label.textContent = fileType(name);
+  return label;
 }
 
 function downloadIcon() {
-  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  for (const [name, value] of Object.entries({viewBox: "0 0 24 24", fill: "none",
-    stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "round",
-    "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false"})) {
-    icon.setAttribute(name, value);
-  }
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", "M12 3v12 m-5-5 5 5 5-5 M5 16v4h14v-4");
-  icon.append(path);
-  return icon;
+  return strokeIcon(["M12 4v11M7 11l5 5 5-5M5 20h14"], { "stroke-width": "1.8" });
 }
 
 function fileSize(size) {
@@ -4072,6 +4443,7 @@ async function prepareSelectedImage(file, chatId) {
       composerPreview.optimizing = false;
       elements.attachmentLabel.textContent = SidewordProtocol.safeDownloadName(name);
       elements.attachmentLabel.title = elements.attachmentLabel.textContent;
+      elements.attachmentType.textContent = fileType(name);
       selectChat(chatId);
     }
     const prepared = SidewordMedia.previewBlob(bytes, staged.type);
@@ -4097,6 +4469,7 @@ async function prepareSelectedImage(file, chatId) {
 
 function finishSelectedImage(original, staged, shown, failure) {
   elements.attachmentTile.classList.toggle("media-loading", false);
+  elements.attachmentCaption.textContent = "Ready to send";
   if (composerPreview.optimizing) {
     // An oversized image cannot be sent unchanged, so remove it and explain why.
     clearAttachment();
@@ -4130,6 +4503,8 @@ function selectAttachment(file) {
   composerPreview.optimizing = optimize;
   elements.attachmentLabel.textContent = SidewordProtocol.safeDownloadName(file.name);
   elements.attachmentLabel.title = elements.attachmentLabel.textContent;
+  elements.attachmentType.textContent = fileType(elements.attachmentLabel.textContent);
+  elements.attachmentCaption.textContent = optimize ? "Reducing on this device…" : "Ready to send";
   elements.attachmentSize.textContent = optimize ? `${fileSize(file.size)} · Reducing image for sending…`
     : `${fileSize(file.size)} · ${image ? "Image" : "File"} attachment`;
   elements.attachmentPreview.hidden = false;
@@ -4397,6 +4772,7 @@ function checkAccessExpiry() {
 }
 
 window.addEventListener("online", () => {
+  updateConnectionState(false);
   connectSocket();
   void synchronize();
 });
@@ -4448,6 +4824,7 @@ function showStartupError(error) {
   elements.loadingPanel.hidden = true;
   elements.setupPanel.hidden = false;
   elements.clientPanel.hidden = true;
+  setSetupGate(error instanceof DeviceStorageError ? "storage" : "join");
   elements.activationError.textContent = errorMessage(error);
   elements.activationError.hidden = false;
   showToast(errorMessage(error), true);

@@ -15,6 +15,7 @@ function client(persistHistory = false) {
   require('./load_protocol.cjs')(context);
   vm.runInContext(source.replace(/start\(\)\.catch[^\n]+/, ''), context);
   vm.runInContext(`
+    queueChatListRefresh = () => {}; // This harness has no conversation list.
     messageProfileReady = true;
     senderKeyIsLoaded = () => true;
     decryptMessage = async (message) => SidewordProtocol.encodePayload(SidewordProtocol.textPayload(message.ciphertext));
@@ -403,7 +404,7 @@ for (const mobile of [false, true]) {
       renderedChatId = undefined;
       selectedChatId = null;
       elements.messageList.replaceChildren();
-      elements.clientPanel = { hidden: true, dataset: { mobileView: 'chats' },
+      elements.clientPanel = { hidden: true, dataset: { mobileView: 'chats' }, classList: { toggle() {} },
         setAttribute(name, value) { if (name === 'data-mobile-view') this.dataset.mobileView = value; } };
       window.matchMedia = () => ({ matches: ${mobile} });
       globalThis.history = { state: { sidewordChatView: {

@@ -29,11 +29,12 @@
   <meta name="twitter:image:alt" content="Sideword. Private chat. Your server. A self-hosted messenger for private conversations. Client-to-relay-to-client delivery diagram.">
   <link rel="icon" href="./mark.svg?v=3" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png?v=1">
-  <link rel="preload" href="./fonts/IBMPlexSans-Medium-Latin1.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./fonts/IBMPlexSans-SemiBold-Latin1.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./fonts/IBMPlexMono-Medium-Latin1.woff2" as="font" type="font/woff2" crossorigin>
   <script src="./theme.js?v=2"></script>
-  <link rel="stylesheet" href="./site.css?v=28">
+  <script src="./site.js?v=1" defer></script>
+  <link rel="stylesheet" href="./site.css?v=29">
   <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -87,166 +88,255 @@
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
-  <header class="header wrap">
-    <a class="brand" href="./" aria-label="Sideword home"><img src="./mark.svg?v=3" width="28" height="28" alt="">SIDEWORD</a>
-    <div class="header-controls">
-      <nav aria-label="Main navigation">
-        <a href="#how-it-works">Architecture</a>
-        <a href="#api">API</a>
-        <a href="#deploy">Self-host</a>
-        <a href="https://github.com/vladleesi/sideword">GitHub <span aria-hidden="true">&#8599;</span></a>
-      </nav>
-      <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to dark theme" hidden>Dark</button>
+  <header class="wrap">
+    <div class="header">
+      <a class="brand" href="./" aria-label="Sideword home"><img src="./mark.svg?v=3" width="26" height="26" alt="">SIDEWORD</a>
+      <div class="header-controls">
+        <nav aria-label="Main navigation">
+          <a href="#how-it-works">How it works</a>
+          <a href="#security">Security</a>
+          <a href="#api">Docs</a>
+          <a href="https://github.com/vladleesi/sideword">GitHub <span aria-hidden="true">&#8599;</span></a>
+          <a class="button outline" href="#deploy">Self-host</a>
+        </nav>
+        <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to dark theme" hidden>Dark</button>
+      </div>
     </div>
   </header>
   <main id="main">
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="signal" aria-hidden="true"></span> Open source / Self-hosted / MIT</p>
-        <h1 id="hero-title">Private chat.<br><span class="hero-accent">Your server.</span></h1>
-        <p class="lead">A self-hosted, end-to-end encrypted messenger for private conversations. Open the bundled web app, join an invite-only chat, and exchange messages and files.</p>
-        <div class="actions">
-          <a class="button primary" href="#deploy">Self-host <span aria-hidden="true">&#8594;</span></a>
-          <a class="text-link" href="https://github.com/vladleesi/sideword">View on GitHub <span aria-hidden="true">&#8599;</span></a>
+        <p class="eyebrow quiet"><span class="square ok" aria-hidden="true"></span>Open source · MIT · Self-hosted</p>
+        <h1 id="hero-title">Private chat.<br><span>Your server.</span></h1>
+        <p class="lead">An end-to-end encrypted messenger you run yourself. Create an invite, share the link, and talk in the browser. Your server relays ciphertext and deletes it once delivered.</p>
+        <div class="command">
+          <code id="start-command" tabindex="0"><span aria-hidden="true">$ </span>docker compose up -d --build</code>
+          <button id="copy-command" type="button" data-command="docker compose up -d --build" aria-label="Copy the Docker command" hidden>Copy</button>
         </div>
-        <p class="footnote"><a href="https://github.com/vladleesi/sideword/blob/main/SECURITY.md">Security limits</a></p>
+        <p id="copy-status" class="sr-only" role="status"></p>
+        <div class="actions">
+          <a class="button primary" href="#deploy">Self-host in four steps <span aria-hidden="true">&#8594;</span></a>
+          <a class="text-link" href="#security">Read the security limits first</a>
+        </div>
       </div>
-      <aside class="server-contract" aria-labelledby="contract-title">
-        <p class="eyebrow" id="contract-title">Sideword components</p>
-        <dl>
-          <div><dt>01 / WEB APP</dt><dd>Invite-only chats, messages, files and delivery status.</dd></div>
-          <div><dt>02 / WEBSOCKET</dt><dd>Live ciphertext delivery. Polling as a fallback.</dd></div>
-          <div><dt>03 / SERVER</dt><dd>Sessions, membership, and a temporary delivery queue.</dd></div>
-          <div><dt>04 / LOCAL STATE</dt><dd>Encryption, key verification, and local history.</dd></div>
-        </dl>
-      </aside>
+      <figure class="preview">
+        <div class="chat" role="img" aria-label="Example group conversation in the Sideword web client: verified keys, text messages, an encrypted image file and a read receipt.">
+          <div class="chat-head">
+            <div><strong>Thursday dinner</strong><p>3 people · 2 online</p></div>
+            <span class="chat-chip"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 4 6v6c0 4.5 3.2 8 8 9 4.8-1 8-4.5 8-9V6Z"/><path d="m9 12 2 2 4-4.5"/></svg>Keys verified</span>
+          </div>
+          <div class="chat-log">
+            <p class="chat-name">Mara</p>
+            <p class="chat-bubble">Table is booked for eight. Sending the address now.</p>
+            <div class="chat-file"><span>PNG</span><div><strong>map.png</strong><p>412 KB · encrypted before upload</p></div></div>
+            <p class="chat-bubble mine">Perfect. I will bring the wine.</p>
+            <p class="chat-status"><svg class="ticks" viewBox="0 0 20 12" aria-hidden="true" focusable="false"><path d="m1 6.5 4 4 7-9M9.5 10.5l8-9"/></svg>Read 19:42</p>
+            <p class="chat-name">Jonas</p>
+            <p class="chat-bubble">Ten minutes late, start without me.</p>
+          </div>
+          <div class="chat-field"><span>Write a message</span><span class="chat-send"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+        </div>
+        <figcaption>The bundled web client, served by your instance at /client</figcaption>
+      </figure>
+    </section>
+
+    <section class="wrap" aria-label="Specifications">
       <dl class="spec-strip">
-        <div><dt>Runtime</dt><dd>Python 3.12+</dd></div>
+        <div><dt>Runtime</dt><dd>Python 3.12+ · FastAPI</dd></div>
         <div><dt>Client</dt><dd>Bundled web app</dd></div>
         <div><dt>Storage</dt><dd>SQLite</dd></div>
+        <div><dt>Encryption</dt><dd>HPKE v2 · P-256 keys</dd></div>
         <div><dt>License</dt><dd>MIT</dd></div>
       </dl>
     </section>
 
-    <section class="features wrap" id="privacy" aria-labelledby="privacy-title">
-      <div class="section-intro">
-        <p class="eyebrow">01 / Capabilities</p>
-        <h2 id="privacy-title">Private conversations.<br>Invite-only access.</h2>
-        <p>Individual and group chats with local history and explicit access controls.</p>
+    <section class="section wrap" id="how-it-works" aria-labelledby="how-title">
+      <p class="eyebrow">01 / How it works</p>
+      <h2 id="how-title">From invite to conversation in four moves.</h2>
+      <ol class="moves">
+        <li>
+          <p class="number">01 · ADMIN</p>
+          <h3>Create an invite</h3>
+          <p>Pick a personal or group room, set an expiry and, if you like, a room password. Invites live at <code>/admin/links</code>.</p>
+        </li>
+        <li>
+          <p class="number">02 · ADMIN</p>
+          <h3>Share the link</h3>
+          <p>Send the invite link over any channel. Send the room password separately. Opening the link does not use up a slot.</p>
+        </li>
+        <li>
+          <p class="number">03 · GUEST</p>
+          <h3>Join in the browser</h3>
+          <p>No account and no install. The browser generates a device key that never leaves it, and joining claims one participant slot.</p>
+        </li>
+        <li>
+          <p class="number">04 · EVERYONE</p>
+          <h3>Compare fingerprints</h3>
+          <p>Check each other's key fingerprint through a channel you already trust. If a key changes later, messaging is blocked.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="section ruled wrap" id="privacy" aria-labelledby="privacy-title">
+      <div class="section-heading">
+        <div><p class="eyebrow">02 / In the box</p><h2 id="privacy-title">A small messenger,<br>finished where it counts.</h2></div>
+        <p>The web client, the admin interface and the relay ship as one application.</p>
       </div>
-      <div class="feature-list">
+      <div class="feature-grid">
         <article>
-          <p class="number">01 / LIFECYCLE</p>
-          <div><h3>Individual and group chats</h3><p>Personal or group rooms with per-chat names and expiring invites. Revocation blocks invite-issued sessions; closure pauses messaging while preserving history. See <a href="https://github.com/vladleesi/sideword/blob/main/docs/SESSION_LIFECYCLE.md">lifecycle rules</a>.</p></div>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="9" r="3"/><circle cx="17" cy="10" r="2.5"/><path d="M2.5 19a5.5 5.5 0 0 1 11 0M14 19a4 4 0 0 1 7.5-2"/></svg>
+          <h3>Individual and group chats</h3>
+          <p>Per-chat display names, expiring invites, and rooms an admin can close while everyone keeps their history. See <a href="https://github.com/vladleesi/sideword/blob/main/docs/SESSION_LIFECYCLE.md">lifecycle rules</a>.</p>
         </article>
         <article>
-          <p class="number">02 / REAL TIME</p>
-          <div><h3>Live delivery and status</h3><p>WebSocket delivery with HTTP polling, separate delivery/viewing confirmations, and optional presence. The web app reconnects with persisted send retries.</p></div>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m2 12.5 4.5 4.5 8-10M11.5 17l9-10"/></svg>
+          <h3>Live delivery and read status</h3>
+          <p>WebSocket delivery with HTTP polling as a fallback, separate delivered and viewed receipts, optional presence.</p>
         </article>
         <article>
-          <p class="number">03 / TRANSPORT</p>
-          <div><h3>Encrypted messages and files</h3><p>Text, replies, reactions and file details stay encrypted. Attachment cards arrive before file downloads finish. Files can be up to 1 MiB, depending on group size. See <a href="https://github.com/vladleesi/sideword/blob/main/docs/PROTOCOL.md#independent-media-delivery">media limits</a>.</p></div>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m21 11.5-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L15 6.3"/></svg>
+          <h3>Replies, reactions and files</h3>
+          <p>Text, replies, reactions and files up to 1 MiB, <a href="https://github.com/vladleesi/sideword/blob/main/docs/PROTOCOL.md#independent-media-delivery">less in large groups</a>. Interrupted sends are saved and retried.</p>
         </article>
         <article>
-          <p class="number">04 / ADMISSION</p>
-          <div><h3>Participant slots that seal</h3><p>Two personal-room slots; optional group limits. Invite secrets stay out of HTTP request URLs. Opening an invite claims no slot; joining claims one and authenticated reconnects reuse it.</p></div>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 10h18M8 15h3"/></svg>
+          <h3>Participant slots that seal</h3>
+          <p>Two slots for a personal room, optional limits for groups. Invite secrets stay out of HTTP request URLs.</p>
         </article>
         <article>
-          <p class="number">05 / ACCESS</p>
-          <div><h3>Optional room passwords</h3><p>Add a password to an invite, protected by salted scrypt and rate-limited guesses.</p></div>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="1"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+          <h3>Optional room passwords</h3>
+          <p>Add a password to any invite. It is stored with salted scrypt and guesses are rate-limited.</p>
         </article>
         <article>
-          <p class="number">06 / RETENTION</p>
-          <div><h3>A queue, not an archive</h3><p>The server temporarily stores encrypted messages and files. Each recipient's durable ACK or seven-day default expiry removes their ciphertext. Room records and bounded retry metadata remain; local history and downloads survive server deletion.</p></div>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <h3>A queue, not an archive</h3>
+          <p>The server holds ciphertext only until each recipient confirms delivery, or for seven days by default.</p>
         </article>
       </div>
     </section>
 
-    <section class="how wrap" id="how-it-works" aria-labelledby="how-title">
-      <div class="section-heading">
-        <div><p class="eyebrow">02 / Architecture</p><h2 id="how-title">Encrypted relay.<br>Clear boundaries.</h2></div>
-        <a class="text-link" href="https://github.com/vladleesi/sideword/tree/main/app">Inspect the implementation <span aria-hidden="true">&#8599;</span></a>
-      </div>
-      <figure class="relay-diagram" aria-labelledby="relay-caption">
+    <section class="ink" id="security" aria-labelledby="security-title">
+      <div class="section wrap">
+        <p class="eyebrow">03 / Security, stated plainly</p>
+        <h2 id="security-title">What your server can see, and what it cannot.</h2>
         <div class="relay-flow" role="list" aria-label="Encrypted delivery flow">
-          <div class="relay-node" role="listitem"><span>01 / SENDER</span><strong>CLIENT</strong><p>Verifies peers and encrypts a separate envelope for each recipient before upload.</p></div>
-          <div class="relay-line" aria-hidden="true"><span>CIPHERTEXT</span></div>
-          <div class="relay-node" role="listitem"><span>02 / SIDEWORD</span><strong>RELAY</strong><p>Checks sessions and membership, deduplicates retries, and delivers ciphertext.</p></div>
-          <div class="relay-line" aria-hidden="true"><span>CIPHERTEXT</span></div>
-          <div class="relay-node" role="listitem"><span>03 / RECIPIENT</span><strong>CLIENT</strong><p>Decrypts and saves each delivery before its exact ACK deletes ciphertext. Expiry clears undelivered copies.</p></div>
+          <div class="relay-node" role="listitem"><p>01 / SENDER</p><strong>CLIENT</strong><p>Encrypts a separate envelope for each recipient before upload.</p></div>
+          <div class="relay-line" aria-hidden="true">CIPHERTEXT</div>
+          <div class="relay-node relay" role="listitem"><p>02 / YOUR SERVER</p><strong>RELAY</strong><p>Checks sessions and membership, deduplicates retries, delivers ciphertext.</p></div>
+          <div class="relay-line" aria-hidden="true">CIPHERTEXT</div>
+          <div class="relay-node" role="listitem"><p>03 / RECIPIENT</p><strong>CLIENT</strong><p>Decrypts and saves locally, then acknowledges so the ciphertext is deleted.</p></div>
         </div>
-        <figcaption id="relay-caption">
-          <p>Message content, filenames and file types stay encrypted. The server sees identities, memberships, routing, timing, sizes and confirmations. Sender-requested link-preview URLs are visible to the relay and fetcher.</p>
-          <p class="architecture-note">Password admission trusts the server/TLS terminator. Client encryption and peer verification remain essential; HPKE v2 provides no recipient forward secrecy, post-compromise recovery or post-quantum protection. First-use pins cannot authenticate initial keys or malicious served code. <a href="https://github.com/vladleesi/sideword/blob/main/docs/SECURITY_REVIEW.md">Security review <span aria-hidden="true">&#8599;</span></a></p>
-        </figcaption>
-      </figure>
+        <div class="facts">
+          <div>
+            <h3><span class="square ok" aria-hidden="true"></span>Stays encrypted</h3>
+            <ul>
+              <li>Message text, replies and reactions</li>
+              <li>File contents, filenames and file types</li>
+              <li>Link previews, sent inside the message</li>
+              <li>Keys and history, kept in each browser</li>
+            </ul>
+          </div>
+          <div>
+            <h3><span class="square open" aria-hidden="true"></span>Visible to your server</h3>
+            <ul>
+              <li>Identities and room membership</li>
+              <li>Routing, timing and message sizes</li>
+              <li>Delivery and read confirmations</li>
+              <li>URLs a sender asks it to preview</li>
+            </ul>
+          </div>
+          <div>
+            <h3><span class="square warn" aria-hidden="true"></span>Known limits</h3>
+            <ul>
+              <li>No recipient forward secrecy: a stolen key can expose recorded traffic</li>
+              <li>No post-compromise recovery or post-quantum protection</li>
+              <li>First-use pins cannot vouch for the initial key or for the code a server sends</li>
+              <li>Clearing site storage permanently loses keys and history</li>
+            </ul>
+          </div>
+        </div>
+        <p class="after"><a class="text-link" href="https://github.com/vladleesi/sideword/blob/main/docs/SECURITY_REVIEW.md">Read the full security review <span aria-hidden="true">&#8599;</span></a></p>
+      </div>
     </section>
 
-    <section class="developer wrap" id="api" aria-labelledby="api-title">
-      <div class="section-heading">
-        <div><p class="eyebrow">03 / API</p><h2 id="api-title">One application.<br>Documented interfaces.</h2></div>
-        <a class="text-link" href="https://github.com/vladleesi/sideword/blob/main/docs/API.md">API reference <span aria-hidden="true">&#8599;</span></a>
-      </div>
-      <div class="developer-grid">
-        <div class="api-copy">
-          <ol class="api-points">
-            <li>Persist admission credentials, then activate an invite.</li>
-            <li>Send per-recipient encrypted envelopes over HTTP.</li>
-            <li>Receive messages over WebSocket or HTTP polling.</li>
-            <li>Persist locally, then acknowledge exact delivery.</li>
-          </ol>
-          <p class="muted">Local <code>/docs</code> provides OpenAPI. Use renewable sessions, first-frame WS authentication and the documented HPKE v2 envelope.</p>
-        </div>
-        <div class="code-panel">
-          <div class="code-heading"><span>HTTP + WEBSOCKET</span><span>API V1</span></div>
-          <pre tabindex="0" aria-label="Core HTTP and WebSocket endpoints"><code><span class="code-accent">POST</span> /api/v1/links/activate
-<span class="code-accent">GET </span> /api/v1/me
-<span class="code-accent">POST</span> /api/v1/chats/{chat_id}/messages
-<span class="code-accent">WS  </span> /ws
-<span class="code-accent">GET </span> /api/v1/poll
-<span class="code-accent">POST</span> /api/v1/ack/exact</code></pre>
-        </div>
-      </div>
-      <aside class="reference-note">
-        <p class="number">BUNDLED WEB APP</p>
-        <div><h3>Open the messenger at /client.</h3><p>Keys and encrypted history belong to this browser profile and origin. Clearing site storage can permanently lose them. Upgrading to HPKE starts a new device identity and history. See the <a href="https://github.com/vladleesi/sideword/blob/main/docs/UPGRADING.md">setup and recovery guide</a>.</p><a class="text-link" href="https://github.com/vladleesi/sideword/blob/main/docs/PROTOCOL.md">Encryption protocol <span aria-hidden="true">&#8599;</span></a></div>
-      </aside>
-    </section>
-
-    <section class="open-source wrap" id="deploy" aria-labelledby="source-title">
-      <div class="deploy-copy">
+    <section class="section split wrap" id="deploy" aria-labelledby="deploy-title">
+      <div>
         <p class="eyebrow">04 / Self-host</p>
-        <h2 id="source-title">Self-host with<br>Docker or Python.</h2>
-        <p>The web messenger, admin interface and FastAPI backend ship together. Run with Python or Docker Compose; expose HTTPS and keep administration private.</p>
-        <div class="actions">
-          <a class="button primary" href="https://github.com/vladleesi/sideword/blob/main/docs/UPGRADING.md#public-deployment-controls">Deployment guide <span aria-hidden="true">&#8599;</span></a>
-          <a class="text-link" href="https://github.com/vladleesi/sideword#run-locally">Python setup <span aria-hidden="true">&#8599;</span></a>
-        </div>
+        <h2 id="deploy-title">Running in<br>four steps.</h2>
+        <ol class="steps">
+          <li>Clone the repository and copy <code>.env.example</code> to <code>.env</code>.</li>
+          <li>Set admin credentials and a random signing secret.</li>
+          <li>Start it with Docker Compose or Python 3.12+.</li>
+          <li>Open <code>/admin/links</code> and create your first invite.</li>
+        </ol>
+        <p class="note">Going public? Put an HTTPS proxy in front of the restricted port 8001 and keep administration private.</p>
+        <p><a class="text-link" href="https://github.com/vladleesi/sideword/blob/main/docs/UPGRADING.md#public-deployment-controls">Deployment guide <span aria-hidden="true">&#8599;</span></a></p>
       </div>
-      <div class="deploy-code">
-        <div class="code-panel">
-          <div class="code-heading"><span>DOCKER COMPOSE</span><span>SHELL</span></div>
-          <pre tabindex="0" aria-label="Docker deployment commands"><code>git clone https://github.com/vladleesi/sideword.git
+      <div>
+        <div class="terminal">
+          <div id="install-tabs" class="tabs" role="tablist" aria-label="Install method" hidden>
+            <button id="tab-docker" type="button" role="tab" aria-selected="true" aria-controls="panel-docker">DOCKER</button>
+            <button id="tab-python" type="button" role="tab" aria-selected="false" aria-controls="panel-python" tabindex="-1">PYTHON</button>
+          </div>
+          <div id="panel-docker" aria-labelledby="tab-docker">
+            <pre tabindex="0" aria-label="Docker install commands"><code>git clone https://github.com/vladleesi/sideword.git
 cd sideword
 cp .env.example .env
-
-<span class="code-comment"># Set a random signing secret and admin credentials.</span>
-<span class="code-comment"># Set SIDEWORD_PUBLIC_URL to your HTTPS origin.</span>
+<span># In .env: set the admin username and password</span>
+<span># and a random SIDEWORD_SECRET_KEY</span>
 docker compose up -d --build</code></pre>
+          </div>
+          <div id="panel-python" aria-labelledby="tab-python">
+            <pre tabindex="0" aria-label="Python install commands"><code>git clone https://github.com/vladleesi/sideword.git
+cd sideword
+cp .env.example .env
+<span># In .env: set the admin username and password</span>
+<span># and a random SIDEWORD_SECRET_KEY</span>
+python -m venv .venv
+<span># Activate .venv, then:</span>
+python -m pip install -r requirements.txt
+python -m scripts.serve_shared</code></pre>
+          </div>
         </div>
-        <p class="code-note">Configure <code>.env</code>, persistent storage and private administration before exposing HTTPS. Open <code>http://localhost:8000/client</code> for chat and <code>/admin/links</code> for invites. Releases do not deploy your application.</p>
+        <dl class="addresses">
+          <div><dt>MESSENGER</dt><dd>localhost:8000/client</dd></div>
+          <div><dt>INVITES</dt><dd>localhost:8000/admin/links</dd></div>
+        </dl>
       </div>
     </section>
+
+    <section class="section ruled split wrap" id="api" aria-labelledby="api-title">
+      <div>
+        <p class="eyebrow">05 / For developers</p>
+        <h2 id="api-title">One application.<br>Documented interfaces.</h2>
+        <p class="note">Build your own client against the HTTP and WebSocket API. A local instance serves OpenAPI at <code>/docs</code>.</p>
+        <pre class="endpoints" tabindex="0" aria-label="Core endpoints"><code><span>POST</span> /api/v1/links/activate
+<span>POST</span> /api/v1/chats/{chat_id}/messages
+<span>WS  </span> /ws
+<span>GET </span> /api/v1/poll
+<span>POST</span> /api/v1/ack/exact</code></pre>
+      </div>
+      <nav class="doc-links" aria-label="Documentation">
+          <a href="https://github.com/vladleesi/sideword/blob/main/docs/API.md"><strong>API reference</strong><span>HTTP and WebSocket <span aria-hidden="true">&#8599;</span></span></a>
+          <a href="https://github.com/vladleesi/sideword/blob/main/docs/PROTOCOL.md"><strong>Protocol</strong><span>Encryption and payloads <span aria-hidden="true">&#8599;</span></span></a>
+          <a href="https://github.com/vladleesi/sideword/blob/main/docs/SESSION_LIFECYCLE.md"><strong>Sessions and devices</strong><span>Access lifecycle <span aria-hidden="true">&#8599;</span></span></a>
+          <a href="https://github.com/vladleesi/sideword/blob/main/docs/UPGRADING.md"><strong>Operations</strong><span>Backups, upgrades, recovery <span aria-hidden="true">&#8599;</span></span></a>
+          <a href="https://github.com/vladleesi/sideword/blob/main/docs/SECURITY_REVIEW.md"><strong>Security review</strong><span>Evidence and limitations <span aria-hidden="true">&#8599;</span></span></a>
+      </nav>
+    </section>
   </main>
-  <footer class="footer wrap">
-    <a class="brand" href="./"><img src="./mark.svg?v=3" width="28" height="28" alt="">SIDEWORD</a>
-    <nav aria-label="Project resources">
-      <a href="https://github.com/vladleesi/sideword">GitHub <span aria-hidden="true">&#8599;</span></a>
-      <a href="https://github.com/vladleesi/sideword#readme">Documentation</a>
-      <a href="https://github.com/vladleesi/sideword/blob/main/SECURITY.md">Security</a>
-      <a href="https://github.com/vladleesi/sideword/blob/main/LICENSE">MIT license</a>
-    </nav>
-    <p>Self-hosted, invite-only conversations. Open source under MIT.</p>
+  <footer>
+    <div class="footer wrap">
+      <a class="brand" href="./"><img src="./mark.svg?v=3" width="26" height="26" alt="">SIDEWORD</a>
+      <nav aria-label="Project resources">
+        <a href="https://github.com/vladleesi/sideword">GitHub <span aria-hidden="true">&#8599;</span></a>
+        <a href="https://github.com/vladleesi/sideword/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/vladleesi/sideword/blob/main/SECURITY.md">Report a vulnerability</a>
+        <a href="https://github.com/vladleesi/sideword/blob/main/LICENSE">MIT license</a>
+      </nav>
+      <p>Self-hosted, invite-only conversations. Open source under MIT.</p>
+    </div>
   </footer>
 </body>
 </html>

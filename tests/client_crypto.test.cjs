@@ -15,7 +15,7 @@ function client(crypto = webcrypto) {
   vm.runInContext(fs.readFileSync('app/static/client.js', 'utf8')
     .replace(/start\(\)\.catch[^\n]+/, ''), context);
   // Storage behavior has separate tests; exercise actual encryption here.
-  vm.runInContext('assertTrustedPeer = async () => {};', context);
+  vm.runInContext('assertTrustedPeer = async () => {}; queueChatListRefresh = () => {};', context);
   return { context, run: code => vm.runInContext(code, context) };
 }
 
