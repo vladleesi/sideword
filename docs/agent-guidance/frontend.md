@@ -4,21 +4,30 @@ Apply this guidance only to browser scripts, styles and web assets under `app/st
 
 ## Task guidance
 
-- Prefer semantic HTML/native controls. Provide accessible names, visible focus,
-  keyboard operation, meaningful heading order, and loading/empty/invalid/failure
-  feedback.
-- Lay out by available space and content; check text zoom, contrast, reduced motion,
-  themes, and input methods. Preserve essential content/links without JavaScript
-  where progressive enhancement is supported.
-- Reuse color, typography, and spacing tokens across components, states, and themes.
-- Clean up listeners, observers, timers, and obsolete requests; prevent duplicate
-  subscriptions and stale responses overwriting new state. Isolate storage/network
-  failures from unrelated interactions.
-- Preserve history, reloadable deep links, and URL/base-path contracts; persist
-  navigation information needed after reload.
-- Measure production output before optimizing. Reserve media dimensions, size/
-  compress assets, and defer noncritical work; avoid speculative preloading/caching.
-  Use long-lived immutable caching only for content-fingerprinted static assets;
-  keep HTML entry points revalidatable to discover updated asset URLs.
-- For public indexable pages, keep titles, descriptions, canonicals, structured
-  data, feeds, and sitemaps accurate and consistent with visible content.
+- Prefer semantic HTML and native controls. Check accessible names, focus,
+  keyboard use and applicable loading, empty, invalid and error states. Test
+  changed semantics or announcements with assistive technology. Run configured
+  accessibility checks.
+- Size layouts to space and content. Reuse design tokens and components.
+  Check text zoom, contrast, reduced motion, themes and input methods. Preserve
+  essential content and links without JavaScript under progressive enhancement.
+- With visual tests, cover supported themes, widths and zoom for changed shared
+  components or pages. Review diffs before updating baselines for intended changes.
+- Clean up listeners, observers, timers and obsolete requests. Prevent duplicate
+  subscriptions and stale overwrites. Isolate storage and network failures.
+  Use passive scroll, touch and wheel listeners unless calling `preventDefault()`.
+- In render-driven frameworks, derive values from inputs and shared state
+  without copying into local state. Handle actions in event handlers. Reserve
+  effects for external systems. Define components at module scope where
+  definitions determine identity.
+- Preserve history, deep links, base paths and navigation state across reloads.
+  Read one-shot URL values once before startup routing rewrites the address,
+  then remove them. Test direct entry.
+- Measure production output before optimizing. Reserve media space, size and
+  compress assets, defer noncritical work and avoid speculative preloads or
+  caching. Cache immutably only at unchanging URLs. Align HTML freshness and
+  asset retention so supported clients can load referenced assets.
+- Verify deployed headers, redirects and routes. Never assume hosts merge
+  duplicate patterns.
+- Match public page titles, descriptions, canonicals, structured data, feeds
+  and sitemaps to visible content.

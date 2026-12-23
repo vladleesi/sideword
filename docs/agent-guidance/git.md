@@ -2,14 +2,19 @@
 
 ## Task guidance
 
-- Use concise, descriptive subjects in imperative mood; prefer lowercase
-  descriptions without trailing periods, subject to the chosen convention.
-- For Conventional Commits, use `<type>(<optional-scope>): <imperative description>`;
-  omit parentheses when no meaningful scope applies. Common types: `feat`, `fix`,
-  `refactor`, `perf`, `docs`, `test`, `build`, `ci`, `chore`, `style`, `revert`.
-  Examples: `feat(search): add game filters`, `fix(api): handle empty responses`,
-  `refactor(ui): simplify navigation`.
-- Represent types and breaking-change status accurately. For incompatible changes
-  under Conventional Commits, put `!` immediately before `:` (e.g., `feat(api)!:`)
-  or add a `BREAKING CHANGE: <description>` footer separated by a blank line;
-  either or both may be used. Describe the incompatibility.
+- Write concise, descriptive subjects in project style. Check instructions,
+  tooling or history if unclear.
+- For large changes reviewed per commit or PR, propose splits by dependency,
+  never by size alone. Explain impractical splits. Each commit must build and
+  pass its required checks.
+- Commit regenerated artifacts separately and name the generator unless needed
+  for the hand-written commit to build or pass checks. Keep lockfiles with
+  corresponding manifest changes.
+- Before rebuilding commits from snapshots or partial staging, replay them in
+  a disposable clone. Compare the final tree with the intended tree, including
+  deletions, modes and symlinks.
+- Under Conventional Commits, classify the whole diff, split independent types
+  where practical and mark and describe breaking changes.
+- Make commits and PRs self-contained. State limitations directly. Link only
+  accessible material, never ignored, local or private notes. Reserve risks
+  headings for risks and rollout steps.

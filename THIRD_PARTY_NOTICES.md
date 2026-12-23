@@ -39,8 +39,8 @@ SOFTWARE.
 ## Agent guidelines
 
 Repository guidance imports selected modules once from
-[vladleesi/agent-guidelines v1.12.0](https://github.com/vladleesi/agent-guidelines/tree/v1.12.0),
-commit `392af038ca7660d82f709aade33fdb296b4a7677`. Fetching, comparing with, or updating
+[vladleesi/agent-guidelines v4.6.0](https://github.com/vladleesi/agent-guidelines/tree/v4.6.0),
+commit `7bfd70a0dcf2af9dbc92754b1db03b9a46e1f33f`. Fetching, comparing with, or updating
 the collection requires explicit request; attribution links grant no upstream access.
 
 MIT License

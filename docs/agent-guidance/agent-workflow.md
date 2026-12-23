@@ -2,22 +2,23 @@
 
 ## Task guidance
 
-- Scale investigation to complexity and risk. Use targeted filename/text searches
-  and relevant sections; trace affected callers, configuration, and tests. Load
-  only relevant guidance/docs; stop when evidence suffices to implement and validate.
-- Bound search scope and tool output; narrow truncated results. Keep failures and
-  exit status visible; retain full diagnostics when useful. Verify uncertain or
-  version-sensitive APIs against primary docs for the project's versions.
-- Reuse findings and in-context reads. Repeat tool calls only for changed state,
-  missing context, or unresolved questions; repeat checks when relevant changes,
-  failures, evidence, or project policy require it. Batch independent operations
-  when useful; sequence edits and dependent work.
-- Plan only when useful; keep plans and updates concise. For long tasks, maintain
-  a checkpoint of the objective, constraints, decisions, changed files, checks,
-  failed approaches, and next action. Update existing task state; reference
-  evidence locations instead of copying logs or accumulating journals.
-- For change reviews, inspect the actual diff and affected callers. Report
-  actionable issues caused by the changes, including indirect breakage; exclude
-  unrelated pre-existing issues unless requested. Verify findings against code
-  or checks, merge duplicates, and give each a location, trigger, and impact.
-  Report no findings when none qualify.
+- Check installed versions and primary docs for uncertain version-sensitive
+  behavior. Retain failures and exit status. If attempts stall, report evidence
+  and options before widening scope.
+- For interruptible work, record objective, constraints, decisions, checks,
+  failed approaches and next action in the existing plan, issue or PR.
+  Create no state files unasked.
+- Protect checkpoints, snapshots and backups needed later from cleanup or
+  rotation until their work is committed.
+- Review introduced issues against the diff and affected callers, including
+  indirect breakage. Give each finding a location, trigger and impact.
+- Without a checker, use local Git `agentGuidelines` settings. Skip if `updates=off`.
+  Save today's UTC date (`YYYY-MM-DD`) as `lastCheck` before querying GitHub's
+  latest stable `vladleesi/agent-guidelines` release without credentials or project
+  data. Skip failures quietly. Save `lastOffered` only for a tag numerically newer
+  than both the pin and any prior offer (`vMAJOR.MINOR.PATCH`).
+- For a new offer, ask once with both versions and a release link. On decline,
+  set `agentGuidelines.updates=off` locally and report save failures. On approval,
+  verify tag and checkout against a trusted full commit SHA before running
+  upstream code or editing. Follow that release's import or sync procedure,
+  preserve selection, scope and overrides, update the pin and verify.

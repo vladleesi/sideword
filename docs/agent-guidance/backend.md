@@ -4,17 +4,24 @@ Apply this guidance to backend code and service operations. The fresh-state proj
 
 ## Task guidance
 
-- Define request/response contracts. Bound requests, upstream calls, queues, and
-  connections with timeouts/resource limits. Propagate cancellation; close clients,
-  sessions, and background tasks through the application lifecycle.
-- Retry appropriate transient failures with bounded backoff. Make mutations
-  idempotent where retries/duplicate delivery are possible; order acknowledgement
-  and persistence to prevent silent data loss.
-- Enforce cross-write invariants with transactions/database constraints; handle
-  concurrent updates across replicas, beyond process-local locks. Use deterministic
-  ordering and pagination for growing collections.
-- Distinguish UTC instants from local dates/times at storage/API boundaries;
-  define precision and ordering rather than relying on driver defaults.
-- Keep caches, rate limits, and session validity correct across processes/replicas.
-- Keep liveness/readiness checks inexpensive and purpose-specific; measure boundary
-  latency/errors without verbose production logs.
+- Set timeouts and resource limits for requests, upstream calls, queues and
+  connections. Propagate cancellation. Close clients, sessions and background
+  tasks on shutdown.
+- Fit timeouts and retries within caller deadlines. Retry eligible failures
+  at one layer with backoff and jitter where synchronization matters. Make
+  replayable mutations idempotent. Test duplicate delivery or timeout after
+  commit. Acknowledge only durable, recoverable effects.
+- Enforce cross-write invariants with shared storage constraints and concurrency
+  controls. Paginate growing collections with bounded pages and stable ordering
+  including tie-breakers as needed.
+- Distinguish UTC instants from local dates and times in APIs and storage.
+  Specify precision and ordering explicitly.
+- Publish all enforced limits and units in machine-readable API contracts,
+  including body size, item count and text length. Test limits on server and
+  clients. Reject oversized bodies consistently with or without declared length.
+- For containers, derive runtime memory settings from the container limit.
+  Verify effective values inside a container running with production limits.
+- Verify in-memory state works across replicas or use shared storage.
+- Separate liveness from readiness. Expose new failure paths with request
+  context, bounded metric labels and no sensitive fields. Report latency,
+  error and saturation effects as unmeasured without telemetry.

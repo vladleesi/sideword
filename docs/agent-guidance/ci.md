@@ -2,11 +2,13 @@
 
 ## Task guidance
 
-- Distinguish introduced, pre-existing, and infrastructure failures. Avoid redundant
-  polling, unchanged checks, unbounded retries, and unrelated fixes.
+- Distinguish introduced, pre-existing and infrastructure failures before
+  retrying or modifying checks.
+- Match CI's file scope for local linters and analyzers. Exclude ignored folders.
 - Pin supported toolchains and restore dependencies reproducibly. Key caches by
-  relevant inputs; support misses. Set timeouts; cancel obsolete checks without
-  interrupting releases requiring serialization.
-- Preserve project GitHub Action and reusable-workflow pinning policy. Full commit
-  SHAs identify immutable revisions; tags can move. Review source repositories,
-  publishers, and changes before adoption or updates.
+  inputs and handle misses. Set timeouts. Cancel obsolete checks without
+  interrupting serialized releases.
+- Before pushing, use CI's tool versions to run applicable checks omitted
+  locally, including workflow linters. Always rerun applicable advisory and
+  image scans. For CI fixes, inspect every failed job log and run skipped
+  or cancelled checks locally.
