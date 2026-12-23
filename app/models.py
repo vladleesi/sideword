@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -151,6 +152,9 @@ class PendingMessage(Base):
         Index("ix_pending_recipient_chat", "recipient_id", "channel", "chat_id",
               "client_message_id"),
         Index("ix_pending_messages_delivery_id", "delivery_id", unique=True),
+        Index("ix_pending_messages_identity", "chat_id", "sender_id", "client_message_id"),
+        # Covers the relay quota totals, so a send never reads stored ciphertext to size it.
+        Index("ix_pending_messages_quota", "sender_id", "chat_id", text("length(ciphertext)")),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

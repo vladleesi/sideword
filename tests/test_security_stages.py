@@ -17,7 +17,7 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.main import create_app
 from app.models import ClientSession, Link, LoginLimit, PendingMessage, RefreshUse, SendRecord
-from app.security import decode_client_token
+from app.security import decode_client_token, purpose_key
 
 room = _room
 
@@ -147,7 +147,7 @@ def test_unregistered_tokens_rejected_across_http_ws_and_activation(room, sessio
     else:
         claims["sid"] = (decode_client_token(users[1]["token"])["sid"]
                          if session_claim == "foreign" else session_claim)
-    token = jwt.encode(claims, get_settings().secret_key, algorithm="HS256")
+    token = jwt.encode(claims, purpose_key("client-token"), algorithm="HS256")
     denied = {"token": token}
     assert client.get("/api/v1/me", headers=headers(denied)).status_code == 401
     assert client.get("/api/v1/poll", headers=headers(denied)).status_code == 401

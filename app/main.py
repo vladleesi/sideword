@@ -38,6 +38,13 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 
+# Admin templates use only bundled scripts, styles, fonts and images.
+ADMIN_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+    "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; "
+    "frame-ancestors 'none'; object-src 'none'"
+)
+
 _STATIC_DIR = Path(__file__).parent / "static"
 
 
@@ -98,6 +105,10 @@ def create_app() -> FastAPI:
         if not public_asset:
             response.headers["Cache-Control"] = "no-store"
             response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["X-Frame-Options"] = "DENY"
+            if request.url.path == "/admin" or request.url.path.startswith("/admin/"):
+                response.headers.setdefault("Content-Security-Policy", ADMIN_CSP)
         return response
 
     @app.exception_handler(RequestValidationError)

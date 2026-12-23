@@ -12,7 +12,7 @@ from sqlalchemy import Row, and_, delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
-from ..db import SessionLocal, get_session
+from ..db import get_session
 from ..delivery import (
     confirmation_available,
     delivery_ids,
@@ -24,7 +24,6 @@ from ..delivery import (
 )
 from ..deps import get_current_user
 from ..models import (
-    ChatMember,
     ChatType,
     PendingMessage,
     ReadReceipt,
@@ -70,13 +69,16 @@ async def send_message(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> SendMessageResponse:
+    # Decode and hash up to 10 MiB before taking SQLite's single write lock.
+    envelopes = [(env.recipient_public_id, _decode_b64(env.ciphertext))
+                 for env in payload.envelopes]
+    digest = hashlib.sha256(json.dumps([payload.channel, sorted(
+        (recipient_public_id, hashlib.sha256(data).hexdigest())
+        for recipient_public_id, data in envelopes
+    )], separators=(",", ":")).encode()).hexdigest()
     await session.execute(text("BEGIN IMMEDIATE"))
     chat = await ensure_chat_member(session, chat_id, user)
     now = datetime.now(timezone.utc)
-    digest = hashlib.sha256(json.dumps([payload.channel, sorted(
-        (env.recipient_public_id, hashlib.sha256(_decode_b64(env.ciphertext)).hexdigest())
-        for env in payload.envelopes
-    )], separators=(",", ":")).encode()).hexdigest()
     record = await session.scalar(select(SendRecord).where(
         SendRecord.chat_id == chat_id, SendRecord.sender_id == user.id,
         SendRecord.client_message_id == payload.client_message_id,
@@ -111,26 +113,25 @@ async def send_message(
     seen_recipients: set[str] = set()
     recipients_users: list[User] = []
     ciphertexts: dict[int, bytes] = {}
-    for env in payload.envelopes:
-        if env.recipient_public_id == user.public_id:
+    for recipient_public_id, data in envelopes:
+        if recipient_public_id == user.public_id:
             raise HTTPException(
                 status_code=400, detail="cannot send envelope to self"
             )
-        recipient = by_pid.get(env.recipient_public_id)
+        recipient = by_pid.get(recipient_public_id)
         if recipient is None:
             raise HTTPException(
                 status_code=400,
-                detail=f"unknown recipient {env.recipient_public_id}",
+                detail=f"unknown recipient {recipient_public_id}",
             )
-        if env.recipient_public_id in seen_recipients:
+        if recipient_public_id in seen_recipients:
             raise HTTPException(
                 status_code=400,
-                detail=f"duplicate envelope for {env.recipient_public_id}",
+                detail=f"duplicate envelope for {recipient_public_id}",
             )
-        data = _decode_b64(env.ciphertext)
         if len(data) > _settings.max_ciphertext_bytes:
             raise HTTPException(status_code=413, detail="ciphertext too large")
-        seen_recipients.add(env.recipient_public_id)
+        seen_recipients.add(recipient_public_id)
         recipients_users.append(recipient)
         ciphertexts[recipient.id] = data
 
@@ -148,32 +149,29 @@ async def send_message(
             },
         )
 
-    count, size = (await session.execute(select(
-        func.count(PendingMessage.id),
-        func.coalesce(func.sum(func.length(PendingMessage.ciphertext)), 0)
+    # One pass over the queue yields the global, per-sender and per-chat totals together.
+    stored = func.length(PendingMessage.ciphertext)
+    own, in_chat = PendingMessage.sender_id == user.id, PendingMessage.chat_id == chat_id
+    count, size, own_count, own_bytes, chat_count, chat_bytes = (await session.execute(select(
+        func.count(PendingMessage.id), func.coalesce(func.sum(stored), 0),
+        func.count(PendingMessage.id).filter(own),
+        func.coalesce(func.sum(stored).filter(own), 0),
+        func.count(PendingMessage.id).filter(in_chat),
+        func.coalesce(func.sum(stored).filter(in_chat), 0),
     ))).one()
+    added = sum(map(len, ciphertexts.values()))
     ledger_count = await session.scalar(select(func.count(SendRecord.id)))
-    own_count, own_bytes = (await session.execute(select(
-        func.count(PendingMessage.id),
-        func.coalesce(func.sum(func.length(PendingMessage.ciphertext)), 0),
-    ).where(PendingMessage.sender_id == user.id))).one()
     own_receipts = await session.scalar(select(func.count(ReadReceipt.id)).where(
         ReadReceipt.sender_id == user.id))
-    chat_count, chat_bytes = (await session.execute(select(
-        func.count(PendingMessage.id),
-        func.coalesce(func.sum(func.length(PendingMessage.ciphertext)), 0),
-    ).where(PendingMessage.chat_id == chat_id))).one()
     recent = await session.scalar(select(func.count(SendRecord.id)).where(
         SendRecord.sender_id == user.id, SendRecord.created_at > now - timedelta(minutes=1)))
     if (count + len(recipients_users) > _settings.max_pending_messages
-            or size + sum(map(len, ciphertexts.values())) > _settings.max_pending_bytes
+            or size + added > _settings.max_pending_bytes
             or ledger_count >= _settings.max_send_records
             or own_count + own_receipts + len(recipients_users) > _settings.max_pending_per_sender
-            or (own_bytes + sum(map(len, ciphertexts.values()))
-                > _settings.max_pending_bytes_per_sender)
+            or own_bytes + added > _settings.max_pending_bytes_per_sender
             or chat_count + len(recipients_users) > _settings.max_pending_per_chat
-            or (chat_bytes + sum(map(len, ciphertexts.values()))
-                > _settings.max_pending_bytes_per_chat)
+            or chat_bytes + added > _settings.max_pending_bytes_per_chat
             or recent >= _settings.sends_per_minute):
         raise HTTPException(429, "relay capacity reached; retry later",
                             headers={"Retry-After": "60"})
@@ -223,23 +221,22 @@ async def send_message(
     await session.commit()
 
     # Push immediately to online recipients.
-    for row in new_rows:
-        if payload.channel == "message" and ws_manager.is_online(row.recipient_id):
-            await ws_manager.send_json(
-                row.recipient_id,
-                {
-                    "type": "message",
-                    "message": IncomingMessage(
-                        id=row.id,
-                        delivery_id=row.delivery_id,
-                        client_message_id=row.client_message_id,
-                        chat_id=row.chat_id,
-                        sender_public_id=user.public_id,
-                        ciphertext=base64.b64encode(row.ciphertext).decode("ascii"),
-                        created_at=row.created_at,
-                    ).model_dump(mode="json"),
-                },
-            )
+    if payload.channel == "message":
+        await ws_manager.send_many([
+            (row.recipient_id, {
+                "type": "message",
+                "message": IncomingMessage(
+                    id=row.id,
+                    delivery_id=row.delivery_id,
+                    client_message_id=row.client_message_id,
+                    chat_id=row.chat_id,
+                    sender_public_id=user.public_id,
+                    ciphertext=base64.b64encode(row.ciphertext).decode("ascii"),
+                    created_at=row.created_at,
+                ).model_dump(mode="json"),
+            })
+            for row in new_rows if ws_manager.is_online(row.recipient_id)
+        ])
 
     return SendMessageResponse(
         client_message_id=payload.client_message_id,
@@ -452,23 +449,15 @@ async def _mark_viewed(session, user, references):
 
 
 async def _push_receipts(receipts: list[ReadReceipt]) -> None:
-    for r in receipts:
-        if ws_manager.is_online(r.sender_id):
-            async with SessionLocal() as session:
-                member = await session.scalar(select(ChatMember.user_id).where(
-                    ChatMember.chat_id == r.chat_id, ChatMember.user_id == r.sender_id,
-                ))
-            if member is None:
-                continue
-            await ws_manager.send_json(
-                r.sender_id,
-                {
-                    "type": "delivered" if r.kind == "delivered" else "read",
-                    "delivery" if r.kind == "delivered" else "read":
-                        receipt_payload(r).model_dump(mode="json"),
-                },
-            )
-
+    # The manager checks current open-room membership before every push.
+    await ws_manager.send_many([
+        (r.sender_id, {
+            "type": "delivered" if r.kind == "delivered" else "read",
+            "delivery" if r.kind == "delivered" else "read":
+                receipt_payload(r).model_dump(mode="json"),
+        })
+        for r in receipts if ws_manager.is_online(r.sender_id)
+    ])
 
 
 @router.delete("/chats/{chat_id}/outbox")

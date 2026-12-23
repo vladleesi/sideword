@@ -40,12 +40,26 @@ def user_to_participant(user: User, *, display_name: str | None) -> ParticipantI
 
 
 async def load_chat_info(session: AsyncSession, chat: Chat) -> ChatInfo:
+    return (await load_chat_infos(session, [chat]))[0]
+
+
+async def load_chat_infos(session: AsyncSession, chats: list[Chat]) -> list[ChatInfo]:
+    """Load every roster in one query, keeping the order of the given chats."""
+
     result = await session.execute(
         select(ChatMember)
-        .where(ChatMember.chat_id == chat.id)
+        .where(ChatMember.chat_id.in_([chat.id for chat in chats]))
+        .order_by(ChatMember.chat_id, ChatMember.user_id)
         .options(joinedload(ChatMember.user))
     )
-    members = [m for m in result.scalars().all() if m.user is not None]
+    rosters: dict[int, list[ChatMember]] = {chat.id: [] for chat in chats}
+    for member in result.scalars():
+        if member.user is not None:
+            rosters[member.chat_id].append(member)
+    return [_chat_info(chat, rosters[chat.id]) for chat in chats]
+
+
+def _chat_info(chat: Chat, members: list[ChatMember]) -> ChatInfo:
     if any(not valid_public_key(m.user.public_key) for m in members):
         raise HTTPException(
             409, "This room has an invalid P-256 participant key. Create a new invite.",

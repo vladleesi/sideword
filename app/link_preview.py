@@ -397,6 +397,17 @@ class _MetadataParser(HTMLParser):
             self.title.append(data)
 
 
+# Encodings the web platform defines, as Python codec names. Anything else (punycode, UTF-7,
+# escape codecs) can be quadratic, stateful or non-text, so it falls back to UTF-8.
+HTML_ENCODINGS = frozenset({
+    "utf-8", "ascii", "latin_1", "iso8859-1", "cp866", "koi8-r", "koi8-u", "mac-roman",
+    "mac-cyrillic", "cp874", "gbk", "gb2312", "gb18030", "big5", "big5hkscs", "euc_jp", "shift_jis",
+    "cp932", "euc_kr", "cp949",
+    *(f"iso8859-{part}" for part in (2, 3, 4, 5, 6, 7, 8, 10, 11, 13, 14, 15, 16)),
+    *(f"cp{page}" for page in range(1250, 1259)),
+})
+
+
 def _decode_html(body: bytes, charset: str | None) -> str:
     if charset is None:
         declared = re.search(rb"<meta[^>]+charset=[\"']?([A-Za-z0-9_.:-]{1,40})", body[:4096], re.I)
@@ -407,8 +418,7 @@ def _decode_html(body: bytes, charset: str | None) -> str:
             candidate = codecs.lookup(charset).name
         except LookupError:
             candidate = "utf-8"
-        # UTF-7 and other stateful encodings can smuggle markup; never decode with them.
-        if candidate not in ("utf-7",) and not candidate.startswith(("utf-16", "utf-32")):
+        if candidate in HTML_ENCODINGS:
             encoding = candidate
     return body.decode(encoding, errors="replace")
 

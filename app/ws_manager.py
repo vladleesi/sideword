@@ -18,6 +18,10 @@ from .models import Chat, ChatMember, User
 from .services import open_chat_ids
 
 HEARTBEAT_TIMEOUT_SECONDS = 75
+# A credential checked this recently in the same presence pass is not checked again.
+PRESENCE_RECHECK_SECONDS = 2
+# Bounds parallel database checks while pushing one event to many recipients.
+PUSH_CONCURRENCY = 8
 
 
 class ConnectionManager:
@@ -29,6 +33,8 @@ class ConnectionManager:
         self._public_ids: dict[WebSocket, str] = {}
         self._presence: set[WebSocket] = set()
         self._presence_lock = asyncio.Lock()
+        self._presence_requested = 0
+        self._presence_completed = 0
         self._sending: set[WebSocket] = set()
 
     async def connect(
@@ -104,7 +110,17 @@ class ConnectionManager:
         if not self._presence:
             return
         send_removed_socket = False
+        full_pass = websocket is None
+        if full_pass:
+            self._presence_requested += 1
+        request = self._presence_requested
         async with self._presence_lock:
+            if full_pass:
+                # A complete pass that started after this request already covers it.
+                if self._presence_completed >= request:
+                    return
+                request = self._presence_requested
+            checked_at: dict[WebSocket, float] = {}
             # Recheck each credential independently, including peers whose session
             # may have been invalidated without a local revoke notification.
             for user_id, sockets in list(self._connections.items()):
@@ -114,10 +130,10 @@ class ConnectionManager:
                             await asyncio.wait_for(ws.close(code=1001), timeout=5)
                             await self.disconnect(user_id, ws, notify=False)
                             websocket = None
-                        elif websocket is None:
-                            await asyncio.wait_for(
-                                self.validate(user_id, ws, notify=False), timeout=5
-                            )
+                        elif websocket is None and await asyncio.wait_for(
+                            self.validate(user_id, ws, notify=False), timeout=5
+                        ):
+                            checked_at[ws] = time.monotonic()
                     except Exception:
                         await self.disconnect(user_id, ws, notify=False)
             observers = {
@@ -129,6 +145,8 @@ class ConnectionManager:
             }
             observers = {uid: sockets for uid, sockets in observers.items() if sockets}
             if not observers:
+                if full_pass:
+                    self._presence_completed = request
                 return
             async with SessionLocal() as session:
                 memberships = (await session.execute(
@@ -142,15 +160,18 @@ class ConnectionManager:
                     .join(User, User.id == ChatMember.user_id)
                     .where(ChatMember.chat_id.in_(chat_ids))
                 )).all()
+            chats_by_user: dict[int, set[int]] = defaultdict(set)
+            for uid, cid in memberships:
+                chats_by_user[uid].add(cid)
+            peers_by_chat: dict[int, list[tuple[int, str]]] = defaultdict(list)
+            for cid, uid, public_id in peers:
+                peers_by_chat[cid].append((uid, public_id))
             for user_id, sockets in observers.items():
-                allowed = {cid for uid, cid in memberships if uid == user_id}
                 snapshots = []
                 lifetime = 35.0
-                for chat_id in sorted(allowed):
+                for chat_id in sorted(chats_by_user[user_id]):
                     online = []
-                    for cid, uid, public_id in peers:
-                        if cid != chat_id:
-                            continue
+                    for uid, public_id in peers_by_chat[chat_id]:
                         remaining = max(
                             (self.remaining(ws) for ws in self._connections.get(uid, ())
                              if self._public_ids.get(ws) == public_id),
@@ -162,14 +183,15 @@ class ConnectionManager:
                     snapshots.append({
                         "chat_id": chat_id,
                         "online": sorted(online),
-                        "participants": sorted(pid for cid, _, pid in peers if cid == chat_id),
+                        "participants": sorted(pid for _, pid in peers_by_chat[chat_id]),
                     })
                 deadline = time.monotonic() + lifetime
                 for ws in sockets:
                     try:
-                        if await asyncio.wait_for(
-                            self.validate(user_id, ws, notify=False), timeout=5
-                        ):
+                        recent = time.monotonic() - checked_at.get(ws, float("-inf"))
+                        if (recent < PRESENCE_RECHECK_SECONDS and ws in self._validators
+                                or await asyncio.wait_for(
+                                    self.validate(user_id, ws, notify=False), timeout=5)):
                             payload = {
                                 "type": "presence", "chats": snapshots,
                                 "valid_for_ms": max(0, int((deadline - time.monotonic()) * 1000)),
@@ -180,8 +202,30 @@ class ConnectionManager:
                     except Exception:
                         await self.disconnect(user_id, ws, notify=False)
                         send_removed_socket = True
+            if full_pass:
+                self._presence_completed = request
         if send_removed_socket:
             await self.refresh_presence()
+
+    async def send_many(self, events: list[tuple[int, dict[str, Any]]]) -> None:
+        """Push to recipients in parallel; one recipient's events stay in order."""
+        by_user: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        for user_id, payload in events:
+            by_user[user_id].append(payload)
+        slots = asyncio.Semaphore(PUSH_CONCURRENCY)
+
+        async def push(user_id: int, payloads: list[dict[str, Any]]) -> None:
+            async with slots:
+                for payload in payloads:
+                    await self.send_json(user_id, payload)
+
+        results = await asyncio.gather(
+            *(push(user_id, payloads) for user_id, payloads in by_user.items()),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
 
     async def send_json(self, user_id: int, payload: dict[str, Any]) -> None:
         event = payload.get("message") or payload.get("read") or payload.get("delivery") or payload

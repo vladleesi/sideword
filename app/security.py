@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -15,6 +16,14 @@ from .config import get_settings
 _settings = get_settings()
 
 JWT_ALG = "HS256"
+
+
+def purpose_key(purpose: str) -> bytes:
+    """Derive an independent 256-bit key, so one use of the secret never signs for another."""
+
+    return hmac.new(
+        get_settings().secret_key.encode(), f"sideword/{purpose}/v1".encode(), hashlib.sha256,
+    ).digest()
 
 
 def hash_password(password: str) -> str:
@@ -71,13 +80,13 @@ def create_client_token(
             (_now() + timedelta(minutes=_settings.client_access_minutes)).timestamp()
         ),
     }
-    return jwt.encode(payload, _settings.secret_key, algorithm=JWT_ALG)
+    return jwt.encode(payload, purpose_key("client-token"), algorithm=JWT_ALG)
 
 
 def decode_client_token(token: str) -> dict[str, Any]:
     return jwt.decode(
         token,
-        _settings.secret_key,
+        purpose_key("client-token"),
         algorithms=[JWT_ALG],
         options={"require": ["exp", "sub", "typ", "pid", "lid", "sid"]},
     )
@@ -94,13 +103,13 @@ def create_admin_token(admin_id: int, username: str, session_id: str) -> str:
             (_now() + timedelta(hours=_settings.admin_session_ttl_hours)).timestamp()
         ),
     }
-    return jwt.encode(payload, _settings.secret_key, algorithm=JWT_ALG)
+    return jwt.encode(payload, purpose_key("admin-token"), algorithm=JWT_ALG)
 
 
 def decode_admin_token(token: str) -> dict[str, Any]:
     return jwt.decode(
         token,
-        _settings.secret_key,
+        purpose_key("admin-token"),
         algorithms=[JWT_ALG],
         options={"require": ["exp", "sub", "typ"]},
     )

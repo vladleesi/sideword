@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import SessionLocal
 from ..delivery import queued_messages, queued_receipts
-from ..deps import resolve_client_user
+from ..deps import resolve_client_user, touch_last_seen
 from ..models import User
 from ..schemas import IncomingMessage, IncomingReadReceipt
 from ..ws_manager import manager
@@ -50,7 +50,8 @@ async def ws_endpoint(websocket: WebSocket) -> None:
     await websocket.accept(subprotocol=accepted_protocol)
     try:
         payload = await asyncio.wait_for(websocket.receive_json(), timeout=5)
-    except (TimeoutError, ValueError, WebSocketDisconnect):
+    except (TimeoutError, KeyError, TypeError, ValueError, RecursionError, WebSocketDisconnect):
+        # Starlette raises KeyError when a frame is binary instead of text.
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
     if (
@@ -73,7 +74,7 @@ async def ws_endpoint(websocket: WebSocket) -> None:
                     await websocket.send_json({"type": "auth_error", "reason": "invalid session"})
                 await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
                 return
-            user.last_seen_at = datetime.now(timezone.utc)
+            touch_last_seen(user, datetime.now(timezone.utc))
             await session.commit()
 
             async def validate_session() -> bool:
@@ -91,24 +92,25 @@ async def ws_endpoint(websocket: WebSocket) -> None:
             connected_user_id = user.id
             messages, receipts, deliveries = await _backlog_payload(session, user)
 
-            if not await manager.validate(user.id, websocket):
-                return
-            await websocket.send_json(
-                {
-                    "type": "hello",
-                    "user": user.public_id,
-                    "backlog": {
-                        "messages": [m.model_dump(mode="json") for m in messages],
-                        "read_receipts": [r.model_dump(mode="json") for r in receipts],
-                        "delivery_receipts": [r.model_dump(mode="json") for r in deliveries],
-                    },
-                }
-            )
-            # Presence remains optional and requires application heartbeats.
-            if presence_requested:
-                await manager.enable_presence(websocket)
-            else:
-                await manager.refresh_presence()
+        # A slow reader must not hold a pooled database connection from here on.
+        if not await manager.validate(user.id, websocket):
+            return
+        await websocket.send_json(
+            {
+                "type": "hello",
+                "user": user.public_id,
+                "backlog": {
+                    "messages": [m.model_dump(mode="json") for m in messages],
+                    "read_receipts": [r.model_dump(mode="json") for r in receipts],
+                    "delivery_receipts": [r.model_dump(mode="json") for r in deliveries],
+                },
+            }
+        )
+        # Presence remains optional and requires application heartbeats.
+        if presence_requested:
+            await manager.enable_presence(websocket)
+        else:
+            await manager.refresh_presence()
 
         while True:
             # Clients may send ping frames; accept simple textual pings too.
@@ -119,6 +121,10 @@ async def ws_endpoint(websocket: WebSocket) -> None:
                 )
             except TimeoutError:
                 raw = None
+            except KeyError:
+                # The protocol is text-only after authentication too.
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                return
             if not manager.remaining(websocket):
                 await websocket.close(code=1001)
                 return

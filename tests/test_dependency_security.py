@@ -10,7 +10,6 @@ import jwt
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import get_settings
 from app.main import create_app
 from app.security import (
     create_admin_token,
@@ -18,6 +17,7 @@ from app.security import (
     decode_admin_token,
     decode_client_token,
     hash_password,
+    purpose_key,
     verify_password,
 )
 from scripts import create_admin
@@ -85,9 +85,9 @@ def test_jwt_algorithm_expiry_and_required_claims(kind):
     assert claims["sub"] == "1"
     assert claims["typ"] == kind
     assert isinstance(claims["iat"], int)
-    key = get_settings().secret_key
+    key = purpose_key(f"{kind}-token")
     for algorithm in ("HS384", "HS512", "none"):
-        signing_key = "" if algorithm == "none" else key.ljust(64, "x")
+        signing_key = "" if algorithm == "none" else key.ljust(64, b"x")
         invalid = jwt.encode(claims, signing_key, algorithm=algorithm)
         with pytest.raises(jwt.InvalidAlgorithmError):
             decode(invalid)

@@ -178,8 +178,12 @@ beyond the saved window or after restoring an older backup.
 | Sender queue / bytes / new sends | 1,000 envelopes+receipts / 16 MiB / 60 per minute |
 | Global queue / bytes | 10,000 / 256 MiB |
 | Per-chat queue / bytes | 2,000 / 32 MiB |
-| HTTP | 600/minute/IP/process; 4 concurrent operations, plus 32 static GET/HEAD slots |
-| WS | 256/process, 4/user/process; 4 KiB inbound, 120 frames/minute/socket |
+| HTTP | 600/minute/address/process; 4 concurrent operations, plus 32 static GET/HEAD slots; 3 request bodies still arriving per address |
+| WS | 256/process, 32/address/process, 4/user/process; 4 KiB inbound, 120 frames/minute/socket |
+
+An address is one IPv4 host or one IPv6 `/64` network. Requests beyond the per-address
+upload limit return 429; retry later. WebSocket frames are JSON text; binary or malformed
+frames close the socket with code 1008.
 
 Bodies are bounded cumulatively regardless of Content-Length, with a 15-second deadline.
 Oversize returns 413/422, excess fanout 422, capacity 429 without partial fanout/eviction.

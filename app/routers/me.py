@@ -11,9 +11,9 @@ from ..config import get_settings
 from ..db import get_session
 from ..deps import get_current_user
 from ..models import ClientSession, Link, User
-from ..schemas import ChatInfo, MeResponse
+from ..schemas import MeResponse
 from ..security import decode_client_token
-from ..services import get_user_chats, load_chat_info, user_to_participant
+from ..services import get_user_chats, load_chat_infos, user_to_participant
 
 router = APIRouter(prefix="/api/v1", tags=["me"])
 
@@ -24,8 +24,7 @@ async def me(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> MeResponse:
-    chats = await get_user_chats(session, user)
-    info: list[ChatInfo] = [await load_chat_info(session, c) for c in chats]
+    info = await load_chat_infos(session, await get_user_chats(session, user))
     payload = decode_client_token(authorization.split(" ", 1)[1].strip())
     link = await session.get(Link, int(payload["lid"]))
     expiry = datetime.fromtimestamp(payload["exp"], timezone.utc)

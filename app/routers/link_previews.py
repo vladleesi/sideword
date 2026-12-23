@@ -10,6 +10,7 @@ import base64
 import binascii
 import json
 import time
+from collections import OrderedDict
 from urllib.parse import urlsplit
 
 import h11
@@ -48,18 +49,19 @@ class _Limiter:
     """Per-process user rate limit; state holds user IDs only. Concurrency is in guards."""
 
     def __init__(self):
-        self.requests: dict[int, list[float]] = {}
+        # Ordered by latest request, so users whose window has passed are at the front.
+        self.requests: OrderedDict[int, list[float]] = OrderedDict()
 
     def allow(self, user_id: int, per_minute: int) -> bool:
         now = time.monotonic()
-        self.requests = {key: [t for t in times if t > now - 60]
-                         for key, times in self.requests.items()}
-        self.requests = {key: times for key, times in self.requests.items() if times}
-        recent = self.requests.get(user_id, [])
+        while self.requests and next(iter(self.requests.values()))[-1] <= now - 60:
+            self.requests.popitem(last=False)
+        recent = [t for t in self.requests.get(user_id, ()) if t > now - 60]
         if len(recent) >= per_minute or (user_id not in self.requests
                                          and len(self.requests) >= MAX_TRACKED_USERS):
             return False
         self.requests[user_id] = [*recent, now]
+        self.requests.move_to_end(user_id)
         return True
 
 

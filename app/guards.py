@@ -7,6 +7,7 @@ import ipaddress
 import re
 import secrets
 import time
+from collections import Counter, OrderedDict
 from urllib.parse import urlsplit
 
 from starlette.requests import Request
@@ -14,6 +15,7 @@ from starlette.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
 from .config import get_settings
+from .security import purpose_key
 
 CSRF_COOKIE = "sideword_csrf"
 ADMIN_COOKIE = "sideword_admin_session"
@@ -29,9 +31,22 @@ def local_transport(scope):
     return peer_local and host in {"localhost", "127.0.0.1", "::1"}
 
 
+def peer_key(host):
+    """Group one IPv6 network as one peer; a single host controls its whole /64."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if address.version == 4:
+        return str(address)
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    return str(ipaddress.IPv6Address(int(address) >> 64 << 64)) + "/64"
+
+
 def csrf_token(binding, nonce=None):
     nonce = nonce or secrets.token_hex(24)
-    signature = hmac.new(get_settings().secret_key.encode(),
+    signature = hmac.new(purpose_key("admin-csrf"),
                          (nonce + "|" + binding).encode(), hashlib.sha256).hexdigest()
     return nonce + "." + signature
 
@@ -45,8 +60,11 @@ def valid_csrf(token, binding):
 class SecurityGuards:
     def __init__(self, app):
         self.app = app
-        self.rates = {}
+        # Every window lasts 60 seconds, so insertion order is also expiry order.
+        self.rates = OrderedDict()
         self.connections = 0
+        self.peer_connections = Counter()
+        self.peer_uploads = Counter()
         self.http_requests = 0
         self.static_requests = 0
         self.preview_requests = 0
@@ -63,7 +81,9 @@ class SecurityGuards:
             else:
                 await JSONResponse({"detail": detail}, status_code=status,
                                    headers={"Cache-Control": "no-store",
-                                            "Referrer-Policy": "no-referrer"})(scope, receive, send)
+                                            "Referrer-Policy": "no-referrer",
+                                            "X-Content-Type-Options": "nosniff",
+                                            "X-Frame-Options": "DENY"})(scope, receive, send)
 
         private = (scope["path"] == "/admin" or scope["path"].startswith("/admin/")
                    or scope["path"] in {"/docs", "/redoc", "/openapi.json"})
@@ -73,9 +93,10 @@ class SecurityGuards:
                 and not local_transport(scope)):
             return await reject(403, "HTTPS/WSS is required outside loopback")
         now = time.monotonic()
-        peer = (scope.get("client") or ("unknown", 0))[0]
+        peer = peer_key((scope.get("client") or ("unknown", 0))[0])
         # Per-process rate state is bounded and never contains request URLs or tokens.
-        self.rates = {key: value for key, value in self.rates.items() if value[0] > now}
+        while self.rates and next(iter(self.rates.values()))[0] <= now:
+            self.rates.popitem(last=False)
         if peer not in self.rates and len(self.rates) >= 10000:
             return await reject(429, "request capacity reached")
         deadline, count = self.rates.get(peer, (now + 60, 0))
@@ -83,9 +104,11 @@ class SecurityGuards:
             return await reject(429, "request rate exceeded")
         self.rates[peer] = (deadline, count + 1)
         if websocket:
-            if self.connections >= settings.max_ws_connections:
+            if (self.connections >= settings.max_ws_connections
+                    or self.peer_connections[peer] >= settings.max_ws_per_peer):
                 return await reject(429, "connection capacity reached")
             self.connections += 1
+            self.peer_connections[peer] += 1
             frames = []
             closed = False
 
@@ -124,6 +147,7 @@ class SecurityGuards:
                 return await self.app(scope, bounded_receive, bounded_send)
             finally:
                 self.connections -= 1
+                self.release(self.peer_connections, peer)
 
         # Script/font loads and slow link previews must not compete with message requests.
         static_read = scope["method"] in {"GET", "HEAD"} and scope["path"].startswith("/static/")
@@ -136,39 +160,43 @@ class SecurityGuards:
             return await reject(429, "request concurrency capacity reached; retry later")
         setattr(self, counter, getattr(self, counter) + 1)
         try:
-            return await self.http(scope, receive, send, reject)
+            return await self.http(scope, receive, send, reject, peer)
         finally:
             setattr(self, counter, getattr(self, counter) - 1)
 
-    async def http(self, scope, receive, send, reject):
+    @staticmethod
+    def release(counter, peer):
+        counter[peer] -= 1
+        if counter[peer] <= 0:
+            del counter[peer]
+
+    async def http(self, scope, receive, send, reject, peer):
         settings = get_settings()
         send_request = scope["method"] == "POST" and re.fullmatch(
             r"/api/v1/chats/[0-9]+/messages", scope["path"]
         )
         limit = settings.max_send_request_bytes if send_request else settings.max_request_bytes
         request = Request(scope)
-        body = bytearray()
         try:
             length = int(request.headers.get("content-length", "0"))
         except ValueError:
             return await reject(400, "invalid content length")
         if length < 0 or length > limit:
             return await reject(413, "request too large")
-        body_deadline = time.monotonic() + 15
-        while True:
-            try:
-                message = await asyncio.wait_for(
-                    receive(), max(0.001, body_deadline - time.monotonic()))
-            except TimeoutError:
-                return await reject(408, "request body timeout")
-            if message["type"] == "http.disconnect":
-                return
-            chunk = message.get("body", b"")
-            if len(body) + len(chunk) > limit:
-                return await reject(413, "request too large")
-            body.extend(chunk)
-            if not message.get("more_body", False):
-                break
+        # A slow sender occupies a shared slot until its body arrives. Bound how many one
+        # peer can hold; requests without a body and running handlers are never counted.
+        uploading = length > 0 or "transfer-encoding" in request.headers
+        if uploading:
+            if self.peer_uploads[peer] >= settings.max_uploads_per_peer:
+                return await reject(429, "request concurrency capacity reached; retry later")
+            self.peer_uploads[peer] += 1
+        try:
+            body = await self.read_body(receive, reject, limit)
+        finally:
+            if uploading:
+                self.release(self.peer_uploads, peer)
+        if body is None:
+            return
 
         def replay():
             consumed = False
@@ -231,3 +259,25 @@ class SecurityGuards:
                 ]
             await send(message)
         await self.app(scope, replay(), guarded_send)
+
+    @staticmethod
+    async def read_body(receive, reject, limit):
+        """Return the complete bounded body, or None after a rejection or disconnect."""
+        body = bytearray()
+        body_deadline = time.monotonic() + 15
+        while True:
+            try:
+                message = await asyncio.wait_for(
+                    receive(), max(0.001, body_deadline - time.monotonic()))
+            except TimeoutError:
+                await reject(408, "request body timeout")
+                return None
+            if message["type"] == "http.disconnect":
+                return None
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > limit:
+                await reject(413, "request too large")
+                return None
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                return body

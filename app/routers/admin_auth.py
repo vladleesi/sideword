@@ -16,13 +16,23 @@ from starlette.concurrency import run_in_threadpool
 from ..config import get_settings
 from ..db import get_session
 from ..deps import ADMIN_COOKIE_NAME, get_optional_admin
+from ..guards import peer_key
 from ..models import Admin, AdminSession, LoginLimit
-from ..security import create_admin_token, decode_admin_token, verify_password
+from ..security import (
+    create_admin_token,
+    decode_admin_token,
+    hash_password,
+    purpose_key,
+    verify_password,
+)
 from ..templates import templates
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 _settings = get_settings()
+
+# Unknown usernames verify against this unusable hash, so timing does not reveal valid names.
+_UNKNOWN_ADMIN_HASH = hash_password(secrets.token_urlsafe(32))
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -50,11 +60,11 @@ async def login_submit(
     await session.execute(text("BEGIN IMMEDIATE"))
     await session.execute(delete(LoginLimit).where(LoginLimit.expires_at <= now))
     allowed = True
-    for name, limit in (("ip:" + (request.client.host if request.client else "unknown"),
+    for name, limit in (("ip:" + peer_key(request.client.host if request.client else "unknown"),
                          _settings.login_attempts_per_minute),
                         ("user:" + username, _settings.login_attempts_per_minute),
                         ("global", _settings.login_attempts_per_minute * 10)):
-        key = hmac.new(_settings.secret_key.encode(), name.encode(), hashlib.sha256).hexdigest()
+        key = hmac.new(purpose_key("login-limit"), name.encode(), hashlib.sha256).hexdigest()
         row = await session.get(LoginLimit, key)
         if row is None:
             if (await session.scalar(select(func.count(LoginLimit.key)))) >= 10000:
@@ -76,9 +86,11 @@ async def login_submit(
     # Release the read transaction before the slow KDF. A password reset must
     # be able to finish while verification is in flight.
     await session.rollback()
-    if candidate is None or not await run_in_threadpool(
-        verify_password, password, candidate.password_hash,
-    ):
+    verified = await run_in_threadpool(
+        verify_password, password,
+        candidate.password_hash if candidate is not None else _UNKNOWN_ADMIN_HASH,
+    )
+    if candidate is None or not verified:
         return templates.TemplateResponse(
             request,
             "login.html",
