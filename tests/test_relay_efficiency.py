@@ -214,16 +214,24 @@ def test_quota_and_retry_lookups_use_their_indexes(room):  # noqa: F811
 
     async def plans():
         async with SessionLocal() as session:
-            totals = (await session.execute(text(
-                "EXPLAIN QUERY PLAN SELECT count(id), sum(length(ciphertext)), "
-                "count(id) FILTER (WHERE sender_id = 1), count(id) FILTER (WHERE chat_id = 1) "
-                "FROM pending_messages"))).all()
+            totals = ("SELECT count(id), sum(length(ciphertext)), "
+                      "count(id) FILTER (WHERE sender_id = 1), "
+                      "count(id) FILTER (WHERE chat_id = 1) FROM pending_messages")
+            plan = (await session.execute(text("EXPLAIN QUERY PLAN " + totals))).all()
+            # Plan wording differs between SQLite releases, so inspect the compiled steps:
+            # each is (address, opcode, cursor, root page or column, ...).
+            steps = (await session.execute(text("EXPLAIN " + totals))).all()
+            root = await session.scalar(text(
+                "SELECT rootpage FROM sqlite_master WHERE name = 'pending_messages'"))
+            table = {step[2] for step in steps if step[1] == "OpenRead" and step[3] == root}
+            table_reads = [step for step in steps if step[1] == "Column" and step[2] in table]
             orphan = (await session.execute(text(
                 "EXPLAIN QUERY PLAN SELECT id FROM pending_messages WHERE chat_id = 1 "
                 "AND sender_id = 1 AND client_message_id = 'x' LIMIT 1"))).all()
-            return str(totals), str(orphan)
-    totals, orphan = asyncio.run(plans())
-    assert "COVERING INDEX ix_pending_messages_quota" in totals
+            return str(plan), table_reads, str(orphan)
+    plan, table_reads, orphan = asyncio.run(plans())
+    assert "ix_pending_messages_quota" in plan
+    assert table_reads == []  # Totals come from the index alone, never from stored messages.
     assert "ix_pending_messages_identity" in orphan
 
 
